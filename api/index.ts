@@ -9,6 +9,13 @@ import { getSlotixApp } from '../server.ts';
  * binding a port or starting the local Python ANPR worker.
  */
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
-  const app = await getSlotixApp();
-  return app(req as Parameters<typeof app>[0], res as Parameters<typeof app>[1]);
+  try {
+    const app = await getSlotixApp();
+    return app(req as Parameters<typeof app>[0], res as Parameters<typeof app>[1]);
+  } catch (err) {
+    console.error('[Slotix API] Unhandled handler error:', err);
+    res.statusCode = 500;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ error: 'Internal server error.', details: err instanceof Error ? err.message : String(err) }));
+  }
 }

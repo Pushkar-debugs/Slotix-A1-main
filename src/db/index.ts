@@ -59,6 +59,51 @@ function isLocalHost(host: string | null): boolean {
   );
 }
 
+function readUrlPort(connectionString: string): number | null {
+  try {
+    const port = Number(new URL(connectionString).port);
+    return Number.isInteger(port) && port > 0 ? port : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when the process runs as a serverless function (Vercel or similar). */
+export function isServerlessRuntime(): boolean {
+  return (
+    process.env.VERCEL === '1' ||
+    Boolean(process.env.VERCEL_ENV) ||
+    Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME) ||
+    Boolean(process.env.NETLIFY)
+  );
+}
+
+/**
+ * Conservative pool size. Serverless instances multiply connections, and the
+ * Supabase session pooler rejects new sessions once its client limit is hit
+ * (XX000 / EMAXCONNSESSION). Allow an explicit DATABASE_POOL_MAX override.
+ */
+function resolvePoolMax(): number {
+  const parsed = Number(process.env.DATABASE_POOL_MAX);
+  if (Number.isInteger(parsed) && parsed > 0) {
+    return Math.min(parsed, 20);
+  }
+  return isServerlessRuntime() ? 1 : 5;
+}
+
+function resolveIdleTimeout(connectionString: string | null): number {
+  const parsed = Number(process.env.DATABASE_IDLE_TIMEOUT_MS);
+  if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  // Transaction pooler (PgBouncer :6543) recycles server connections quickly.
+  if (connectionString && readUrlPort(connectionString) === 6543) return 5_000;
+  return 10_000;
+}
+
+function resolveConnectionTimeout(): number {
+  const parsed = Number(process.env.DATABASE_CONNECTION_TIMEOUT_MS);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 5_000;
+}
+
 /**
  * Resolves TLS for the pool.
  *
@@ -99,19 +144,26 @@ function resolveDatabaseSsl(connectionString: string | null): PoolConfig['ssl'] 
 export const createPool = () => {
   if (!global._postgresPool) {
     const connectionString = getDatabaseUrl();
+    const shared = {
+      application_name: 'slotix-ai',
+      max: resolvePoolMax(),
+      // Drop idle clients well before a hosted pooler closes them, so a
+      // closed socket is never handed to a new query.
+      idleTimeoutMillis: resolveIdleTimeout(connectionString),
+      connectionTimeoutMillis: resolveConnectionTimeout(),
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 5_000,
+      // Let idle serverless instances exit instead of holding connections open.
+      allowExitOnIdle: isServerlessRuntime(),
+    } satisfies Partial<PoolConfig>;
     let poolConfig: PoolConfig;
 
     if (connectionString) {
+      // node-postgres uses unnamed statements, so it is safe with the
+      // Supabase transaction pooler (:6543) on Drizzle.
       poolConfig = {
         connectionString,
-        application_name: 'slotix-ai',
-        max: 10,
-        // Drop idle clients well before a hosted pooler closes them, so a
-        // closed socket is never handed to a new query.
-        idleTimeoutMillis: 10_000,
-        connectionTimeoutMillis: 15000,
-        keepAlive: true,
-        keepAliveInitialDelayMillis: 5_000,
+        ...shared,
       };
     } else {
       const port = Number(process.env.SQL_PORT || 5432);
@@ -121,12 +173,7 @@ export const createPool = () => {
         user: process.env.SQL_USER?.trim(),
         password: process.env.SQL_PASSWORD,
         database: process.env.SQL_DB_NAME?.trim(),
-        application_name: 'slotix-ai',
-        max: 10,
-        idleTimeoutMillis: 10_000,
-        connectionTimeoutMillis: 15000,
-        keepAlive: true,
-        keepAliveInitialDelayMillis: 5_000,
+        ...shared,
       };
     }
 
@@ -144,6 +191,21 @@ export const createPool = () => {
   }
   return global._postgresPool;
 };
+
+/** Close the shared pool and clear the cache so the next start gets a fresh pool. */
+export async function closeDatabasePool(): Promise<void> {
+  const current = global._postgresPool;
+  if (!current) return;
+  global._postgresPool = undefined;
+  try {
+    await current.end();
+  } catch (err) {
+    console.error(
+      '[Slotix DB] Error while closing SQL pool:',
+      err instanceof Error ? err.message : String(err)
+    );
+  }
+}
 
 export const pool = createPool();
 export const db = drizzle(pool, { schema });

@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import path from 'path';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
+import { closeDatabasePool, isServerlessRuntime } from './src/db/index.ts';
 import { verifyAndSyncDatabaseSchema } from './src/db/schemaVerify.ts';
 import { publicRouter } from './src/server/routes/publicRoutes.ts';
 import { localAuthRouter } from './src/server/routes/localAuthRoutes.ts';
@@ -28,10 +29,6 @@ import {
   stopAnprWorkerSupervisor,
 } from './src/server/anpr/workerSupervisor.ts';
 
-/** True when the app runs as a Vercel serverless function. */
-function isServerlessRuntime() {
-  return process.env.VERCEL === '1';
-}
 
 export async function createSlotixApp() {
   // 1. Validate persistent server secrets at startup (redacted log output only)
@@ -221,12 +218,16 @@ async function startServer() {
     }
   });
 
+  let shuttingDown = false;
   const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     stopAnprWorkerSupervisor();
+    void closeDatabasePool().finally(() => process.exit(0));
   };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
-  process.once('exit', shutdown);
+  process.once('exit', () => stopAnprWorkerSupervisor());
 }
 
 // Allow importing createSlotixApp() in verification scripts without binding a port automatically
