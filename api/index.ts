@@ -1,8 +1,21 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import 'dotenv/config';
+import { getSlotixApp } from '../server.ts';
 
+/**
+ * Vercel serverless entry point.
+ *
+ * All `/api/*` requests are rewritten here by vercel.json. The Express app is
+ * created once per function instance and handles the request without ever
+ * binding a port or starting the local Python ANPR worker.
+ */
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
-  res.statusCode = 200;
-  res.setHeader('Content-Type', 'application/json');
-  res.end(JSON.stringify({ status: 'ok', message: 'dotenv loaded' }));
+  try {
+    const app = await getSlotixApp();
+    return app(req as Parameters<typeof app>[0], res as Parameters<typeof app>[1]);
+  } catch (err) {
+    console.error('[Slotix API] Unhandled handler error:', err);
+    res.statusCode = 500;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ error: 'Internal server error.', details: err instanceof Error ? err.message : String(err) }));
+  }
 }
