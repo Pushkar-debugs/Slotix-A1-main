@@ -18,6 +18,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useToast } from './Toast';
 import { SlotixLogo } from './ui/SlotixUI';
+import { captureEntryTransitionOrigin } from './AuthEntryTransition';
 
 interface AuthModalProps {
   onClose: () => void;
@@ -42,6 +43,9 @@ export function AuthModal({ onClose, initialMode = 'signin', standalone = false 
   const [phone, setPhone] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const [direction, setDirection] = useState<1 | -1>(1);
+  const [wipeKey, setWipeKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -88,8 +92,19 @@ export function AuthModal({ onClose, initialMode = 'signin', standalone = false 
     if (errorPulse) setErrorPulse(false);
   };
 
+  // Switch modes with a diagonal wipe; field values stay in state so nothing typed is lost.
+  const switchMode = (next: 'signin' | 'register') => {
+    if (next === mode) return;
+    setDirection(next === 'register' ? 1 : -1);
+    setWipeKey((n) => n + 1);
+    setMode(next);
+    setErrorMsg(null);
+    setErrorPulse(false);
+  };
+
   const handleGoogle = async () => {
     setErrorMsg(null);
+    captureEntryTransitionOrigin(cardRef.current);
     setGoogleBusy(true);
     try {
       await signInWithGoogle();
@@ -105,6 +120,7 @@ export function AuthModal({ onClose, initialMode = 'signin', standalone = false 
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    captureEntryTransitionOrigin(cardRef.current);
     setSubmitting(true);
     try {
       if (mode === 'signin') {
@@ -185,14 +201,30 @@ export function AuthModal({ onClose, initialMode = 'signin', standalone = false 
             </span>
           </div>
 
-          <div className="mt-14 max-w-sm">
-            <div className="obs-label">Parking operations platform</div>
-            <h1 className="obs-display mt-3 text-[30px] font-bold leading-[1.15] text-[#f8fafc]">
-              Every bay, plate and gate in one calm control room.
-            </h1>
-            <p className="mt-3 text-[12.5px] leading-relaxed text-[#94a3b8]">
-              Live ANPR reads, occupancy and revenue update as they happen. No reload, no guesswork.
-            </p>
+          <div className="relative mt-14 max-w-sm overflow-hidden">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={`aside-${mode}`}
+                initial={{ opacity: 0, x: direction * 22, skewX: direction * -3 }}
+                animate={{ opacity: 1, x: 0, skewX: 0 }}
+                exit={{ opacity: 0, x: direction * -18, skewX: direction * 2 }}
+                transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+              >
+                <div className="obs-label">
+                  {mode === 'signin' ? 'Welcome back' : 'Get started with Slotix'}
+                </div>
+                <h1 className="obs-display mt-3 text-[30px] font-bold leading-[1.15] text-[#f8fafc]">
+                  {mode === 'signin'
+                    ? 'Every bay, plate and gate in one calm control room.'
+                    : 'Set up your account and open your parking workspace.'}
+                </h1>
+                <p className="mt-3 text-[12.5px] leading-relaxed text-[#94a3b8]">
+                  {mode === 'signin'
+                    ? 'Live ANPR reads, occupancy and revenue update as they happen. No reload, no guesswork.'
+                    : 'Book bays, follow live ANPR reads and manage payments from one calm control room.'}
+                </p>
+              </motion.div>
+            </AnimatePresence>
           </div>
 
           <div className="mt-10 space-y-3 border-t border-white/[0.07] pt-6">
@@ -216,10 +248,28 @@ export function AuthModal({ onClose, initialMode = 'signin', standalone = false 
           <div className="mt-auto pt-8 text-[10.5px] tracking-[0.06em] text-[#64748b]">
             ANPR · OCCUPANCY · REVENUE · ACCESS
           </div>
+
+          {wipeKey > 0 && (
+            <motion.div
+              key={`aside-wipe-${wipeKey}`}
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-20 overflow-hidden rounded-2xl"
+            >
+              <motion.div
+                initial={{ x: direction === 1 ? '-135%' : '135%' }}
+                animate={{ x: direction === 1 ? '135%' : '-135%' }}
+                transition={{ duration: 0.62, ease: [0.22, 1, 0.36, 1] }}
+                className="absolute -inset-y-16 left-0 w-[70%] -skew-x-[20deg] bg-[linear-gradient(90deg,transparent_0%,rgba(9,10,13,0.55)_16%,rgba(224,122,95,0.16)_36%,rgba(224,122,95,0.5)_56%,rgba(242,140,107,0.85)_62%,rgba(224,122,95,0.22)_74%,transparent_100%)]"
+              >
+                <div className="absolute inset-y-0 right-[27%] w-[2px] bg-[#f28c6b] shadow-[0_0_18px_3px_rgba(224,122,95,0.75)]" />
+              </motion.div>
+            </motion.div>
+          )}
         </motion.aside>
       )}
 
       <motion.div
+        ref={cardRef}
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 6 }}
@@ -237,14 +287,24 @@ export function AuthModal({ onClose, initialMode = 'signin', standalone = false 
               <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#94a3b8]">
                 Slotix <span className="text-[#e07a5f]">Ecosystem</span>
               </div>
-              <h2 id="auth-modal-title" className="text-base sm:text-lg font-bold text-[#f8fafc]">
-                {mode === 'signin' ? 'Sign In' : 'Create Account'}
-              </h2>
-              <p className="text-xs text-[#94a3b8] mt-0.5">
-                {mode === 'signin'
-                  ? 'Enter your email and password. We open your workspace automatically.'
-                  : 'Register a new customer account.'}
-              </p>
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={`header-${mode}`}
+                  initial={{ opacity: 0, x: direction * 14, skewX: direction * -2 }}
+                  animate={{ opacity: 1, x: 0, skewX: 0 }}
+                  exit={{ opacity: 0, x: direction * -12, skewX: direction * 2 }}
+                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                >
+                  <h2 id="auth-modal-title" className="text-base sm:text-lg font-bold text-[#f8fafc]">
+                    {mode === 'signin' ? 'Sign In' : 'Create Account'}
+                  </h2>
+                  <p className="text-xs text-[#94a3b8] mt-0.5">
+                    {mode === 'signin'
+                      ? 'Enter your email and password. We open your workspace automatically.'
+                      : 'Register a new customer account.'}
+                  </p>
+                </motion.div>
+              </AnimatePresence>
             </div>
           </div>
           {!standalone && (
@@ -268,11 +328,7 @@ export function AuthModal({ onClose, initialMode = 'signin', standalone = false 
                 <button
                   key={value}
                   type="button"
-                  onClick={() => {
-                    setMode(value);
-                    setErrorMsg(null);
-                    setErrorPulse(false);
-                  }}
+                  onClick={() => switchMode(value)}
                   className={`relative py-2.5 px-3 rounded-lg text-xs font-semibold slotix-transition whitespace-nowrap cursor-pointer ${
                     selected ? 'text-[#140c09]' : 'text-[#94a3b8] hover:text-[#f8fafc]'
                   }`}
@@ -301,7 +357,7 @@ export function AuthModal({ onClose, initialMode = 'signin', standalone = false 
             className="w-full min-h-[44px] flex items-center justify-center gap-2.5 rounded-xl bg-[#1a1e28] hover:bg-[#202430] text-[#f8fafc] border border-[#e07a5f]/40 font-semibold text-sm py-2.5 px-4 slotix-transition slotix-press cursor-pointer disabled:opacity-60"
           >
             {googleBusy ? (
-              <Loader2 className="w-4 h-4 animate-spin text-[#090a0d]" />
+              <Loader2 className="w-4 h-4 animate-spin text-[#f28c6b]" />
             ) : (
               <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                 <path
@@ -499,18 +555,87 @@ export function AuthModal({ onClose, initialMode = 'signin', standalone = false 
             <button
               type="submit"
               disabled={submitting || googleBusy}
-              className="w-full min-h-[44px] rounded-xl bg-[#e07a5f] hover:bg-[#f28c6b] disabled:opacity-60 py-2.5 text-sm font-semibold text-[#140c09] slotix-transition slotix-press cursor-pointer flex items-center justify-center gap-2"
+              aria-busy={submitting}
+              className={`relative w-full min-h-[44px] overflow-hidden rounded-xl py-2.5 text-sm font-semibold text-[#140c09] slotix-transition slotix-press flex items-center justify-center gap-2 ${
+                submitting
+                  ? 'bg-[#e07a5f] cursor-wait shadow-[0_0_34px_-10px_rgba(224,122,95,0.95)]'
+                  : 'bg-[#e07a5f] hover:bg-[#f28c6b] disabled:opacity-60 cursor-pointer'
+              }`}
             >
-              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>{mode === 'signin' ? 'Sign In' : 'Create Account'}</span>
+              {submitting && (
+                <motion.span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 bg-[linear-gradient(100deg,transparent_20%,rgba(255,255,255,0.42)_50%,transparent_80%)]"
+                  initial={{ x: '-120%' }}
+                  animate={{ x: '120%' }}
+                  transition={{ duration: 0.9, repeat: Infinity, ease: 'easeInOut' }}
+                />
+              )}
+              <span className="relative z-10 inline-flex items-center justify-center gap-2">
+                <AnimatePresence mode="wait" initial={false}>
+                  {submitting ? (
+                    <motion.span
+                      key="auth-submit-busy"
+                      initial={{ opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      transition={{ duration: 0.15 }}
+                      className="inline-flex items-center gap-2"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="h-4 w-4 rounded-full border-2 border-[#140c09]/30 border-t-[#140c09] animate-spin"
+                      />
+                      {mode === 'signin' ? 'Verifying…' : 'Creating account…'}
+                    </motion.span>
+                  ) : (
+                    <motion.span
+                      key="auth-submit-idle"
+                      initial={{ opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      transition={{ duration: 0.15 }}
+                    >
+                      {mode === 'signin' ? 'Sign In' : 'Create Account'}
+                    </motion.span>
+                  )}
+                </AnimatePresence>
+              </span>
             </button>
           </form>
 
-          <p className="text-[11px] text-[#94a3b8] text-center leading-relaxed">
-            Have a pending invite? Register or sign in with the exact invited email. The invite
-            role and facility assignment will be applied automatically.
-          </p>
+          <div className="space-y-2 text-center">
+            <button
+              type="button"
+              onClick={() => switchMode(mode === 'signin' ? 'register' : 'signin')}
+              className="text-[11.5px] font-semibold text-[#f28c6b] hover:text-[#f8fafc] underline-offset-4 hover:underline cursor-pointer slotix-transition"
+            >
+              {mode === 'signin' ? 'Create an account' : 'Already have an account? Sign in'}
+            </button>
+            <p className="text-[11px] text-[#94a3b8] text-center leading-relaxed">
+              Have a pending invite? Register or sign in with the exact invited email. The invite
+              role and facility assignment will be applied automatically.
+            </p>
+          </div>
         </div>
+
+        {/* Diagonal copper wipe blade on Sign In <-> Create Account switch */}
+        {wipeKey > 0 && (
+          <motion.div
+            key={`card-wipe-${wipeKey}`}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-30 overflow-hidden rounded-2xl"
+          >
+            <motion.div
+              initial={{ x: direction === 1 ? '-135%' : '135%' }}
+              animate={{ x: direction === 1 ? '135%' : '-135%' }}
+              transition={{ duration: 0.62, ease: [0.22, 1, 0.36, 1] }}
+              className="absolute -inset-y-16 left-0 w-[70%] -skew-x-[20deg] bg-[linear-gradient(90deg,transparent_0%,rgba(9,10,13,0.55)_16%,rgba(224,122,95,0.16)_36%,rgba(224,122,95,0.5)_56%,rgba(242,140,107,0.85)_62%,rgba(224,122,95,0.22)_74%,transparent_100%)]"
+            >
+              <div className="absolute inset-y-0 right-[27%] w-[2px] bg-[#f28c6b] shadow-[0_0_18px_3px_rgba(224,122,95,0.75)]" />
+            </motion.div>
+          </motion.div>
+        )}
       </motion.div>
       </div>
     </motion.div>

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Check, Copy, Loader2, QrCode, ShieldCheck, Smartphone } from 'lucide-react';
+import { Check, Copy, Loader2, QrCode, Smartphone } from 'lucide-react';
+import { SlideToPay } from './SlideToPay';
 import { apiRequest } from '../services/api';
 import { useToast } from './Toast';
 import { formatCurrency } from '../utils/format';
@@ -248,23 +249,13 @@ export function UpiPaymentPanel({
             </div>
           )}
 
-          <button
-            type="button"
-            disabled={confirming || disabled}
-            onClick={() => void handleConfirm()}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#e07a5f] hover:bg-[#f28c6b] disabled:opacity-50 px-4 py-2.5 text-sm font-bold text-[#090a0d] transition-colors cursor-pointer"
-          >
-            {confirming ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" /> Confirming UPI payment…
-              </>
-            ) : (
-              <>
-                <ShieldCheck className="w-4 h-4" /> I have paid{' '}
-                {formatCurrency(amountCents, 'INR')} — Confirm booking
-              </>
-            )}
-          </button>
+          <SlideToPay
+            label={`Slide to pay ${formatCurrency(amountCents, 'INR')}`}
+            busyLabel="Confirming UPI payment…"
+            busy={confirming}
+            disabled={disabled}
+            onConfirm={() => void handleConfirm()}
+          />
         </>
       )}
     </div>

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -38,6 +38,7 @@ import { supabase } from '../../lib/supabase';
 import { PlateBadge } from '../../components/PlateBadge';
 import { useToast } from '../../components/Toast';
 import { DashboardSkeleton } from '../../components/ui/SlotixUI';
+import { HoldToDelete } from '../../components/HoldToDelete';
 import { CameraLivePreview } from './CameraLivePreview';
 import { RoiPlateStrip, type RoiDetection } from './RoiPlateStrip';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
@@ -46,6 +47,13 @@ import { CameraRecord, CctvEventRecord, LocationSummary, ParkingSlot, ParkingZon
 import { formatDateTime, formatRelativeTime } from '../../utils/format';
 import { ManagerFeedbackPanel, ManagerTimePanel } from './ManagerOpsPanels';
 import { ManagerSettingsPanel } from './ManagerSettingsPanel';
+import {
+  DEMO_MANAGER_ANALYTICS,
+  DEMO_MANAGER_CAMERAS,
+  DEMO_MANAGER_CCTV_EVENTS,
+  DEMO_MANAGER_DASHBOARD,
+  DEMO_MANAGER_OPS,
+} from '../../lib/demoData';
 import { VideoInfoPanel } from './VideoInfoPanel';
 import {
   ManagerAnalyticsSnapshot,
@@ -183,13 +191,6 @@ function PlateBulkDeleteControl({
 
   const execute = () => {
     if (count === 0 || busy) return;
-    if (
-      !window.confirm(
-        `Delete ${rangeLabel} of ${total} plate detection${total === 1 ? '' : 's'} from ${scopeLabel}? (${count} item${count === 1 ? '' : 's'}). This cannot be undone.`
-      )
-    ) {
-      return;
-    }
     onDeleteIds(selectedIds, scopeLabel);
     setOpen(false);
   };
@@ -281,14 +282,16 @@ function PlateBulkDeleteControl({
               ? `Will delete ${count} of ${total} item${total === 1 ? '' : 's'}`
               : 'Nothing to delete'}
           </span>
-          <button
-            type="button"
-            onClick={execute}
-            disabled={count === 0 || busy}
+          <HoldToDelete
+            onConfirm={execute}
+            disabled={count === 0}
+            busy={busy}
+            idleLabel={`Hold to delete ${count}`}
+            title={`Delete ${rangeLabel} of ${total} plate detection${total === 1 ? '' : 's'} from ${scopeLabel}`}
             className="ml-auto inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/15 px-2 py-1 font-semibold text-rose-300 hover:bg-rose-500/25 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <Trash2 className="h-3 w-3" /> {busy ? 'Deleting…' : `Delete ${count}`}
-          </button>
+            <Trash2 className="h-3 w-3" />
+          </HoldToDelete>
           <button
             type="button"
             onClick={() => setOpen(false)}
@@ -412,6 +415,7 @@ export function ManagerWorkspace({
   const { notify } = useToast();
   const {
     enabled: demoEnabled,
+    demoMode,
     detections: demoDetections,
     latest: demoLatest,
     metrics: demoMetrics,
@@ -422,9 +426,13 @@ export function ManagerWorkspace({
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  const [dashboard, setDashboard] = useState<ManagerDashboardResponse | null>(null);
-  const [opsSnapshot, setOpsSnapshot] = useState<ManagerOpsSnapshot | null>(null);
-  const [analyticsSnapshot, setAnalyticsSnapshot] = useState<ManagerAnalyticsSnapshot | null>(null);
+  const [realDashboard, setDashboard] = useState<ManagerDashboardResponse | null>(null);
+  const [realOpsSnapshot, setOpsSnapshot] = useState<ManagerOpsSnapshot | null>(null);
+  const [realAnalyticsSnapshot, setAnalyticsSnapshot] = useState<ManagerAnalyticsSnapshot | null>(null);
+  // Demo Mode swaps the dashboard view to read-only sample data.
+  const dashboard = demoMode ? DEMO_MANAGER_DASHBOARD : realDashboard;
+  const opsSnapshot = demoMode ? DEMO_MANAGER_OPS : realOpsSnapshot;
+  const analyticsSnapshot = demoMode ? DEMO_MANAGER_ANALYTICS : realAnalyticsSnapshot;
   const [selectedLocId, setSelectedLocId] = useState<number | null>(() => {
     try {
       const stored = Number(window.localStorage.getItem('slotix.active-facility') || '');
@@ -443,7 +451,8 @@ export function ManagerWorkspace({
   const [zones, setZones] = useState<ParkingZone[]>([]);
 
   // Camera / ANPR state
-  const [cameras, setCameras] = useState<CameraRecord[]>([]);
+  const [realCameras, setCameras] = useState<CameraRecord[]>([]);
+  const cameras = demoMode ? DEMO_MANAGER_CAMERAS : realCameras;
   // Camera ids the manager stopped. Stored locally so a tab switch or reload
   // keeps the preview stopped even before the server list is fetched again.
   const [pausedCameraIds, setPausedCameraIds] = useState<number[]>(() => {
@@ -466,8 +475,10 @@ export function ManagerWorkspace({
       // Storage unavailable (private mode).
     }
   }, [pausedCameraIds]);
-  const [cctvEvents, setCctvEvents] = useState<CctvEventRecord[]>([]);
-  const [cctvTotal, setCctvTotal] = useState(0);
+  const [realCctvEvents, setCctvEvents] = useState<CctvEventRecord[]>([]);
+  const [realCctvTotal, setCctvTotal] = useState(0);
+  const cctvEvents = demoMode ? DEMO_MANAGER_CCTV_EVENTS : realCctvEvents;
+  const cctvTotal = demoMode ? DEMO_MANAGER_CCTV_EVENTS.length : realCctvTotal;
   const [workerCameras, setWorkerCameras] = useState<Record<number, WorkerCameraStatus>>({});
   const [workerInfo, setWorkerInfo] = useState<WorkerInfo | null>(null);
   const [cameraEvents, setCameraEvents] = useState<CctvEventRecord[]>([]);
@@ -594,28 +605,36 @@ export function ManagerWorkspace({
   }, [loadDashboardAndAll]);
 
   // Live worker + camera stream health, independent of which camera is open.
+  const workerStatusRef = React.useRef(false);
   const refreshWorkerStatus = useCallback(async () => {
+    if (workerStatusRef.current) return;
+    workerStatusRef.current = true;
     try {
       const res = await apiRequest<{ cameras: WorkerCameraStatus[]; worker?: WorkerInfo }>(
         '/api/anpr/worker/status'
       );
       const map: Record<number, WorkerCameraStatus> = {};
       for (const row of res.cameras ?? []) map[row.cameraId] = row;
-      setWorkerCameras(map);
-      if (res.worker) setWorkerInfo(res.worker);
+      // Background health updates are low priority and never block a tab click.
+      startTransition(() => {
+        setWorkerCameras(map);
+        if (res.worker) setWorkerInfo(res.worker);
+      });
     } catch {
       // Keep the last known state on a temporary network error.
+    } finally {
+      workerStatusRef.current = false;
     }
   }, []);
 
   useEffect(() => {
-    if (section !== 'cctv') return;
+    if (demoMode || section !== 'cctv') return;
     void refreshWorkerStatus();
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') void refreshWorkerStatus();
     }, 5_000);
     return () => window.clearInterval(timer);
-  }, [refreshWorkerStatus, section]);
+  }, [refreshWorkerStatus, section, demoMode]);
 
   // Keep the active facility inside this account's assigned facilities.
   useEffect(() => {
@@ -691,35 +710,64 @@ export function ManagerWorkspace({
   }, [selectedLocId]);
 
   // Live plate poll (2 s): new reads from anpr_worker appear without a page
-  // refresh. Runs only while a camera is active/scanning; stops on unmount.
+  // refresh. Uses a chained timeout so slow requests never pile up, and skips
+  // work in Demo Mode or while the tab is hidden.
+  const telemetrySignatureRef = React.useRef('');
   useEffect(() => {
-    if (!anyCameraScanning) return;
+    if (demoMode || !anyCameraScanning) return;
     if (section !== 'dashboard' && section !== 'cctv') return;
     const eventQuery = selectedLocId
       ? `?limit=100&locationId=${selectedLocId}`
       : '?limit=100';
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      void apiRequest<{ events: CctvEventRecord[]; total?: number }>(`/api/cctv-events${eventQuery}`)
-        .then((res) => {
-          setCctvEvents(res.events);
-          setCctvTotal(res.total ?? res.events.length);
-          window.dispatchEvent(new CustomEvent('slotix:telemetry-sync'));
-        })
-        .catch(() => undefined);
-      if (selectedCameraId) {
-        void apiRequest<{ events: CctvEventRecord[]; total?: number }>(
-          `/api/cctv-events?cameraId=${selectedCameraId}&limit=100`
-        )
-          .then((res) => {
-            setCameraEvents(res.events);
-            setCameraTotal(res.total ?? res.events.length);
-          })
-          .catch(() => undefined);
+    let cancelled = false;
+    let timeoutId: number | null = null;
+
+    const poll = async () => {
+      if (!cancelled && document.visibilityState === 'visible') {
+        try {
+          const res = await apiRequest<{ events: CctvEventRecord[]; total?: number }>(
+            `/api/cctv-events${eventQuery}`
+          );
+          if (cancelled) return;
+          const nextTotal = res.total ?? res.events.length;
+          const signature = `${res.events[0]?.id ?? 0}:${res.events.length}:${nextTotal}`;
+          startTransition(() => {
+            setCctvEvents(res.events);
+            setCctvTotal(nextTotal);
+          });
+          if (signature !== telemetrySignatureRef.current) {
+            telemetrySignatureRef.current = signature;
+            window.dispatchEvent(new CustomEvent('slotix:telemetry-sync'));
+          }
+          if (selectedCameraId) {
+            const camRes = await apiRequest<{ events: CctvEventRecord[]; total?: number }>(
+              `/api/cctv-events?cameraId=${selectedCameraId}&limit=100`
+            );
+            if (cancelled) return;
+            startTransition(() => {
+              setCameraEvents(camRes.events);
+              setCameraTotal(camRes.total ?? camRes.events.length);
+            });
+          }
+        } catch {
+          // Keep the last good snapshot on a temporary network error.
+        }
       }
+      if (!cancelled) {
+        timeoutId = window.setTimeout(() => {
+          void poll();
+        }, 2_000);
+      }
+    };
+
+    timeoutId = window.setTimeout(() => {
+      void poll();
     }, 2_000);
-    return () => window.clearInterval(timer);
-  }, [selectedCameraId, anyCameraScanning, selectedLocId, section]);
+    return () => {
+      cancelled = true;
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+    };
+  }, [selectedCameraId, anyCameraScanning, selectedLocId, section, demoMode]);
 
   const handleSavePlate = async (eventId: number) => {
     const normalized = plateDraft.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -1166,7 +1214,7 @@ export function ManagerWorkspace({
 
   const sectionMeta: Record<ManagerSection, { label: string; icon: React.ComponentType<{ className?: string }> }> = {
     dashboard: { label: 'Location Dashboard', icon: LayoutDashboard },
-    cctv: { label: 'RTSP Cameras & ANPR', icon: Camera },
+    cctv: { label: 'AI & CCTV Monitoring', icon: Camera },
     time: { label: 'Time Monitoring', icon: AlertTriangle },
     feedback: { label: 'Reports & Feedback', icon: LifeBuoy },
     settings: { label: 'Settings & Profile', icon: Wrench },
@@ -1239,7 +1287,7 @@ export function ManagerWorkspace({
   ];
 
   return (
-    <div key={section} className="flex-1 flex flex-col min-h-[calc(100vh-57px)] bg-transparent slotix-page-in">
+    <div className="flex-1 flex flex-col min-h-[calc(100vh-57px)] bg-transparent">
       {/* Main Panel */}
       <main className="flex-1 w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
@@ -1274,6 +1322,8 @@ export function ManagerWorkspace({
           )}
         </div>
 
+        {/* Each tab fades in on its own; the header stays mounted for instant clicks. */}
+        <div key={section} className="slotix-fast-in space-y-5">
         {/* 1. LOCATION DASHBOARD */}
         {section === 'dashboard' && !dashboard && loading && <DashboardSkeleton />}
 
@@ -1290,7 +1340,10 @@ export function ManagerWorkspace({
         )}
 
         {/* 4. RTSP CAMERAS & ANPR */}
-        {section === 'cctv' && (
+        {section === 'cctv' && loading && cameras.length === 0 && cctvEvents.length === 0 && (
+          <DashboardSkeleton />
+        )}
+        {section === 'cctv' && (!loading || cameras.length > 0 || cctvEvents.length > 0) && (
           <div className="space-y-5">
             {/* Camera List + CRUD */}
             <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(340px,0.6fr)] xl:items-start">
@@ -2042,17 +2095,15 @@ export function ManagerWorkspace({
                                     </span>
                                   </div>
                                   <div className="flex items-center gap-1.5 shrink-0">
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleDeleteEvent(ev)}
-                                      disabled={busyKey === `delete-event-${ev.id}`}
+                                    <HoldToDelete
+                                      onConfirm={() => void handleDeleteEvent(ev)}
+                                      busy={busyKey === `delete-event-${ev.id}`}
                                       title="Delete this plate detection"
-                                      aria-label={`Delete plate detection ${ev.plateText || ''}`}
+                                      aria-label={`Hold to delete plate detection ${ev.plateText || ''}`}
                                       className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 cursor-pointer disabled:opacity-50"
                                     >
                                       <Trash2 className="w-3 h-3" />
-                                      {busyKey === `delete-event-${ev.id}` ? '…' : 'Delete'}
-                                    </button>
+                                    </HoldToDelete>
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -2182,17 +2233,15 @@ export function ManagerWorkspace({
                                 <span className="text-[10px] text-[#64748b]">{ev.sourceCameraId}</span>
                               </div>
                               <div className="flex items-center gap-2 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteEvent(ev)}
-                                  disabled={busyKey === `delete-event-${ev.id}`}
+                                <HoldToDelete
+                                  onConfirm={() => void handleDeleteEvent(ev)}
+                                  busy={busyKey === `delete-event-${ev.id}`}
                                   title="Delete this plate detection"
-                                  aria-label={`Delete plate detection ${ev.plateText || ''}`}
+                                  aria-label={`Hold to delete plate detection ${ev.plateText || ''}`}
                                   className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 cursor-pointer disabled:opacity-50"
                                 >
                                   <Trash2 className="w-3 h-3" />
-                                  {busyKey === `delete-event-${ev.id}` ? '…' : 'Delete'}
-                                </button>
+                                </HoldToDelete>
                                 <span className="text-[10px] font-medium capitalize whitespace-nowrap text-[#f28c6b]">
                                   {ev.reviewStatus}
                                 </span>
@@ -2325,17 +2374,15 @@ export function ManagerWorkspace({
                                 <span className="text-[10px] text-[#64748b]">{ev.sourceCameraId}</span>
                               </div>
                               <div className="flex items-center gap-2 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteEvent(ev)}
-                                  disabled={busyKey === `delete-event-${ev.id}`}
+                                <HoldToDelete
+                                  onConfirm={() => void handleDeleteEvent(ev)}
+                                  busy={busyKey === `delete-event-${ev.id}`}
                                   title="Delete this plate detection"
-                                  aria-label={`Delete plate detection ${ev.plateText || ''}`}
+                                  aria-label={`Hold to delete plate detection ${ev.plateText || ''}`}
                                   className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 cursor-pointer disabled:opacity-50"
                                 >
                                   <Trash2 className="w-3 h-3" />
-                                  {busyKey === `delete-event-${ev.id}` ? '…' : 'Delete'}
-                                </button>
+                                </HoldToDelete>
                                 <span
                                   className={`text-[10px] font-medium capitalize whitespace-nowrap ${
                                     ev.reviewStatus === 'confirmed'
@@ -2418,6 +2465,7 @@ export function ManagerWorkspace({
 
         {/* 7. SETTINGS & PROFILE */}
         {section === 'settings' && <ManagerSettingsPanel />}
+        </div>
       </main>
     </div>
   );

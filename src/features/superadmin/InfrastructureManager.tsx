@@ -15,6 +15,9 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
+import { useDemoSimulation } from '../../context/DemoSimulationContext';
+import { DEMO_SA_LOCATIONS } from '../../lib/demoData';
+import { HoldToDelete } from '../../components/HoldToDelete';
 import { SaLocation } from './types';
 import {
   CardHeader,
@@ -160,7 +163,9 @@ const EMPTY_FORM: FormState = {
 };
 
 export function InfrastructureManager({ locationFilter }: InfrastructureManagerProps) {
-  const [locations, setLocations] = useState<SaLocation[]>([]);
+  const { demoMode } = useDemoSimulation();
+  const [realLocations, setLocations] = useState<SaLocation[]>([]);
+  const locations = demoMode ? DEMO_SA_LOCATIONS : realLocations;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<'list' | 'map'>('list');
@@ -1136,14 +1141,16 @@ export function InfrastructureManager({ locationFilter }: InfrastructureManagerP
               <button type="button" className={ghostBtn} onClick={() => setRemoveTarget(null)}>
                 Cancel
               </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void removeLocation()}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#f43f5e] px-4 py-2 text-xs font-semibold text-white hover:bg-[#e11d48] disabled:opacity-50"
+              <HoldToDelete
+                onConfirm={() => void removeLocation()}
+                busy={busy}
+                idleLabel="Hold to remove"
+                busyLabel="Removing…"
+                doneLabel="Removed"
+                className="inline-flex items-center gap-2 rounded-lg border border-rose-500/40 bg-[#e07a5f] px-4 py-2 text-xs font-semibold text-white hover:bg-[#f28c6b] disabled:opacity-50"
               >
-                <Trash2 className="h-3.5 w-3.5" /> Remove
-              </button>
+                <Trash2 className="h-3.5 w-3.5" />
+              </HoldToDelete>
             </div>
           </div>
         </div>

@@ -521,13 +521,20 @@ export function ManagerDashboardPanels({
               <div className="mb-3 grid grid-cols-3 gap-2">
                 <MiniStat
                   label="30-day revenue"
-                  value={formatCurrency(analytics?.totals.revenueCents ?? 0)}
+                  value={analytics?.totals.revenueCents ?? 0}
+                  formatValue={(n) => formatCurrency(Math.round(n))}
                   tone="accent"
                 />
                 <MiniStat label="Bookings" value={analytics?.totals.bookings ?? 0} />
                 <MiniStat
                   label="Avg. rating"
-                  value={analytics?.totals.averageRating !== null && analytics?.totals.averageRating !== undefined ? analytics.totals.averageRating.toFixed(1) : '—'}
+                  value={
+                    analytics?.totals.averageRating !== null &&
+                    analytics?.totals.averageRating !== undefined
+                      ? analytics.totals.averageRating
+                      : '—'
+                  }
+                  formatValue={(n) => n.toFixed(1)}
                   tone="amber"
                   hint={`${analytics?.totals.peakHour ? `Peak ${analytics.totals.peakHour}` : 'No peak yet'}`}
                 />

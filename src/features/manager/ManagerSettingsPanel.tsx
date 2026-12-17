@@ -1,4 +1,4 @@
-import React, { startTransition, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { Cctv, KeyRound, Lock, QrCode, Sliders, UserCircle2 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
@@ -118,7 +118,7 @@ export function ManagerSettingsPanel() {
             <button
               key={entry.id}
               type="button"
-              onClick={() => startTransition(() => setTab(entry.id))}
+              onClick={() => setTab(entry.id)}
               aria-pressed={active}
               className={`slotix-profile-tab ${active ? 'is-active' : ''}`}
             >
@@ -126,7 +126,7 @@ export function ManagerSettingsPanel() {
                 <motion.span
                   layout
                   layoutId="manager-settings-pill"
-                  transition={{ type: 'spring', stiffness: 420, damping: 34, mass: 0.8 }}
+                  transition={{ type: 'spring', stiffness: 520, damping: 30, mass: 0.65 }}
                   className="slotix-subtab-pill"
                   aria-hidden="true"
                 />

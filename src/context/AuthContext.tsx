@@ -32,6 +32,8 @@ interface AuthContextValue {
   assignedLocations: AssignedLocationSummary[];
   loading: boolean;
   authError: string | null;
+  /** Increments after each explicit sign-in so the app can play the welcome transition. */
+  signInEpoch: number;
   /** True when the server accepts email + password sign-in without Firebase. */
   localAuthEnabled: boolean;
   signInWithGoogle: () => Promise<void>;
@@ -111,6 +113,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [assignedLocations, setAssignedLocations] = useState<AssignedLocationSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [signInEpoch, setSignInEpoch] = useState(0);
   const [localAuthEnabled, setLocalAuthEnabled] = useState(false);
   const currentUserRef = useRef<User | null>(null);
   const localTokenRef = useRef<string | null>(readStoredLocalSessionToken());
@@ -246,6 +249,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAuthError(null);
     try {
       await signInWithPopup(auth, googleAuthProvider);
+      setSignInEpoch((n) => n + 1);
     } catch (err) {
       setAuthError(formatFirebaseAuthError(err));
       throw toAuthFlowError(err);
@@ -277,6 +281,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setAuthError(err.message);
           throw err;
         }
+        setSignInEpoch((n) => n + 1);
       } catch (err) {
         setAuthError(formatFirebaseAuthError(err));
         throw toAuthFlowError(err);
@@ -305,6 +310,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         });
         setLocalSessionToken(result.token);
         applyMe(result);
+        setSignInEpoch((n) => n + 1);
       } catch (err) {
         setAuthError(formatFirebaseAuthError(err));
         throw toAuthFlowError(err);
@@ -345,6 +351,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         assignedLocations,
         loading,
         authError,
+        signInEpoch,
         localAuthEnabled,
         signInWithGoogle,
         signInWithEmail,

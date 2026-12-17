@@ -19,7 +19,13 @@ import {
 import { BarChart3, Download, RefreshCw } from 'lucide-react';
 import { apiRequest } from '../../services/api';
 import { useToast } from '../../components/Toast';
-import { ActionButton, SectionHeader, SurfaceCard, StatTile } from '../../components/ui/SlotixUI';
+import {
+  ActionButton,
+  AnimatedNumber,
+  SectionHeader,
+  SurfaceCard,
+  StatTile,
+} from '../../components/ui/SlotixUI';
 import { formatCurrency } from '../../utils/format';
 import type { ManagerLocationOption } from './ManagerOpsPanels';
 
@@ -247,7 +253,12 @@ export function ManagerAnalyticsPanel({ locations }: { locations: ManagerLocatio
             />
             <StatTile
               label="Verified revenue"
-              value={formatCurrency(totals.revenueCents)}
+              value={
+                <AnimatedNumber
+                  value={totals.revenueCents}
+                  format={(n) => formatCurrency(Math.round(n))}
+                />
+              }
               sublabel={`vs previous period ${percentLabel(data?.comparison?.revenuePercent ?? null)}`}
               accent="turquoise"
             />
@@ -272,7 +283,19 @@ export function ManagerAnalyticsPanel({ locations }: { locations: ManagerLocatio
             />
             <StatTile
               label="Average rating"
-              value={totals.averageRating === null ? '—' : `${totals.averageRating} / 5`}
+              value={
+                totals.averageRating === null ? (
+                  '—'
+                ) : (
+                  <>
+                    <AnimatedNumber
+                      value={totals.averageRating}
+                      format={(n) => n.toFixed(1)}
+                    />{' '}
+                    / 5
+                  </>
+                )
+              }
               sublabel={`${totals.feedbackCount} reviews`}
             />
             <StatTile

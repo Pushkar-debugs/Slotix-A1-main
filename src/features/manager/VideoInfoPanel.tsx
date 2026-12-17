@@ -1,6 +1,7 @@
 import React from 'react';
 import { useToast } from '../../components/Toast';
 import { apiRequest, getAuthHeaders } from '../../services/api';
+import { HoldToDelete } from '../../components/HoldToDelete';
 
 interface VideoInfoPanelProps {
   cameraId: number;
@@ -154,14 +155,12 @@ export function VideoInfoPanel({ cameraId }: VideoInfoPanelProps) {
           >
             {busyKey ? 'Working…' : 'Replace'}
           </button>
-          <button
-            type="button"
-            onClick={handleDeleteVideo}
-            disabled={busyKey !== null}
-            className="slotix-press rounded border border-rose-500/25 bg-rose-500/[0.08] px-1.5 py-0.5 text-[9.5px] font-medium text-rose-300 hover:bg-rose-500/15 cursor-pointer disabled:opacity-50"
-          >
-            {busyKey ? 'Working…' : 'Delete'}
-          </button>
+          <HoldToDelete
+            onConfirm={() => void handleDeleteVideo()}
+            busy={busyKey !== null}
+            idleLabel="Hold to delete"
+            className="rounded border border-rose-500/25 bg-rose-500/[0.08] px-1.5 py-0.5 text-[9.5px] font-medium text-rose-300 hover:bg-rose-500/15 cursor-pointer disabled:opacity-50"
+          />
         </div>
       </div>
 
