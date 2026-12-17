@@ -1,8 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import 'dotenv/config';
+import express, { type Express } from 'express';
+
+const app: Express = express();
+app.get('/api/health', (req, res) => {
+  res.json({ status: 'ok', message: 'Express is running' });
+});
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
-  res.statusCode = 200;
-  res.setHeader('Content-Type', 'application/json');
-  res.end(JSON.stringify({ status: 'ok', message: 'dotenv loaded' }));
+  return app(req, res);
 }
