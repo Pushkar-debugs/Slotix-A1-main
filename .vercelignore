@@ -1,0 +1,26 @@
+# Vercel deployment ignores
+# Exclude the local Python ANPR worker and agent/tooling directories
+# so Vercel does not auto-detect a "Services" preset.
+
+anpr_worker/
+.agents/
+.aider-desk/
+.claude/
+
+# Local tooling and large media (already ignored by .gitignore, repeated for safety)
+tools/
+uploads/
+backups/
+*.mp4
+*.onnx
+*.exe
+*.zip
+
+# Built output and local Python virtual env
+dist/
+.venv/
+
+# Local secrets — must never be deployed
+.env
+.env.*
+.slotix-session-secret
