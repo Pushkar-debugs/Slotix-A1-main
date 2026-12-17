@@ -239,6 +239,15 @@ export interface CctvEventRecord {
   sourceEventId: string;
   eventType: string;
   eventTimestamp: string;
+  /** Exact UTC detection/arrival timestamp; falls back to eventTimestamp. */
+  detectedAt?: string | null;
+  capturedAt?: string | null;
+  elapsedSeconds?: number;
+  sessionElapsedSeconds?: number | null;
+  windowOffsetSeconds?: number | null;
+  sessionId?: number | null;
+  sessionStartedAt?: string | null;
+  bayRef?: string | null;
   confidence: number;
   plateText: string | null;
   matchedBookingRef: string | null;
@@ -247,6 +256,10 @@ export interface CctvEventRecord {
   evidenceReference: string | null;
   locationName: string;
   cameraName?: string;
+  cameraId?: number | null;
+  matchStatus?: string | null;
+  confidenceLabel?: string | null;
+  requiresReview?: boolean;
 }
 
 export interface OperationalReport {

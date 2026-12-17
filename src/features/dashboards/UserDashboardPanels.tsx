@@ -28,6 +28,7 @@ import {
 } from '../../components/ui/SlotixUI';
 import { BookingRecord, PaymentRecord, SupportReport } from '../../types/slotix';
 import { formatCurrency, formatCurrencyCompact, formatDateTime, formatRelativeTime } from '../../utils/format';
+import { StaggerView } from '../../components/StaggerView';
 
 export interface UserNotification {
   id: number;
@@ -187,7 +188,7 @@ export function UserDashboardPanels({
   ];
 
   return (
-    <div className="space-y-5 sm:space-y-6">
+    <StaggerView className="space-y-5 sm:space-y-6">
       {/* Personalized welcome */}
       <section className="slotix-hero p-5 sm:p-6 lg:p-7">
         <div className="relative z-10 grid gap-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
@@ -586,6 +587,6 @@ export function UserDashboardPanels({
           </ul>
         )}
       </PanelCard>
-    </div>
+    </StaggerView>
   );
 }

@@ -48,6 +48,7 @@ import {
 import { DashboardHeroArt } from './DashboardHeroArt';
 import { PaymentRecord, SupportReport } from '../../types/slotix';
 import { formatCurrency, formatCurrencyCompact, formatDateTime } from '../../utils/format';
+import { StaggerView } from '../../components/StaggerView';
 
 export interface AdminKpis {
   totalUsers: number;
@@ -270,7 +271,7 @@ export function AdminDashboardPanels({
   ];
 
   return (
-    <div className="space-y-5 sm:space-y-6">
+    <StaggerView className="space-y-5 sm:space-y-6">
       {/* Hero command card + 2x2 KPI grid */}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)] lg:items-stretch">
         <section className="slotix-hero slotix-hero-luminous relative flex flex-col justify-center overflow-hidden p-5 sm:p-6 lg:p-7">
@@ -739,6 +740,6 @@ export function AdminDashboardPanels({
           </p>
         </PanelCard>
       </div>
-    </div>
+    </StaggerView>
   );
 }

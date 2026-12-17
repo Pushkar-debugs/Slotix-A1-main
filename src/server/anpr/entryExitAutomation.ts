@@ -144,7 +144,11 @@ export async function processAnprEntry(
     }
 
     const slotRows = await tx
-      .select({ id: parkingSlots.id, operationalStatus: parkingSlots.operationalStatus })
+      .select({
+        id: parkingSlots.id,
+        slotCode: parkingSlots.slotCode,
+        operationalStatus: parkingSlots.operationalStatus,
+      })
       .from(parkingSlots)
       .where(eq(parkingSlots.id, booking.slotId))
       .for('update')
@@ -186,7 +190,12 @@ export async function processAnprEntry(
 
     await tx
       .update(cctvEvents)
-      .set({ matchStatus: 'session_open', sessionId: session.id, matchedBookingRef: booking.bookingRef })
+      .set({
+        matchStatus: 'session_open',
+        sessionId: session.id,
+        matchedBookingRef: booking.bookingRef,
+        bayRef: slot.slotCode,
+      })
       .where(eq(cctvEvents.id, eventId));
 
     await notifyFacilityManagers(
@@ -224,6 +233,7 @@ export async function processAnprExit(
         sessionId: parkingSessions.id,
         bookingId: parkingSessions.bookingId,
         slotId: parkingSessions.slotId,
+        slotCode: parkingSlots.slotCode,
         entryTime: parkingSessions.entryTime,
         expectedExitTime: parkingSessions.expectedExitTime,
         finalChargeCents: parkingSessions.finalChargeCents,
@@ -235,6 +245,7 @@ export async function processAnprExit(
       .innerJoin(bookings, eq(parkingSessions.bookingId, bookings.id))
       .innerJoin(vehicles, eq(parkingSessions.vehicleId, vehicles.id))
       .innerJoin(parkingLocations, eq(parkingSessions.locationId, parkingLocations.id))
+      .innerJoin(parkingSlots, eq(parkingSessions.slotId, parkingSlots.id))
       .where(
         and(
           eq(parkingSessions.locationId, locationId),
@@ -280,7 +291,12 @@ export async function processAnprExit(
 
     await tx
       .update(cctvEvents)
-      .set({ matchStatus: 'session_closed', sessionId: row.sessionId, matchedBookingRef: row.bookingRef })
+      .set({
+        matchStatus: 'session_closed',
+        sessionId: row.sessionId,
+        matchedBookingRef: row.bookingRef,
+        bayRef: row.slotCode,
+      })
       .where(eq(cctvEvents.id, eventId));
 
     await notifyFacilityManagers(

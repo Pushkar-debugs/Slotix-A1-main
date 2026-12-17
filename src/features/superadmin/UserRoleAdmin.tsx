@@ -14,6 +14,7 @@ import { apiRequest } from '../../services/api';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { DEMO_SA_LOCATION_OPTIONS, DEMO_SA_USERS } from '../../lib/demoData';
 import { SaLocationOption, SaUser } from './types';
+import { StaggerView } from '../../components/StaggerView';
 import {
   CardHeader,
   EmptyBlock,
@@ -177,7 +178,7 @@ export function UserRoleAdmin({ locationFilter }: UserRoleAdminProps) {
   };
 
   return (
-    <div className="space-y-4">
+    <StaggerView className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-xl font-bold tracking-tight text-[#f8fafc]">Users, Owners &amp; Staff</h1>
@@ -480,7 +481,7 @@ export function UserRoleAdmin({ locationFilter }: UserRoleAdminProps) {
           </div>
         </div>
       )}
-    </div>
+    </StaggerView>
   );
 }
 

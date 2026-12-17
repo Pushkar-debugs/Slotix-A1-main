@@ -204,6 +204,11 @@ const DDL: string[] = [
   `ALTER TABLE cctv_events ADD COLUMN IF NOT EXISTS plate_image_ref TEXT DEFAULT ''`,
   `ALTER TABLE cctv_events ADD COLUMN IF NOT EXISTS match_status TEXT DEFAULT 'unmatched'`,
   `ALTER TABLE cctv_events ADD COLUMN IF NOT EXISTS session_id INTEGER REFERENCES parking_sessions(id) ON DELETE SET NULL`,
+  // Phase 20: exact detection timestamp (UTC) + matched bay reference for time-lapse views.
+  `ALTER TABLE cctv_events ADD COLUMN IF NOT EXISTS detected_at TIMESTAMPTZ`,
+  `ALTER TABLE cctv_events ADD COLUMN IF NOT EXISTS bay_ref TEXT DEFAULT ''`,
+  `UPDATE cctv_events SET detected_at = event_timestamp WHERE detected_at IS NULL`,
+  `CREATE INDEX IF NOT EXISTS cctv_events_detected_at_idx ON cctv_events (detected_at DESC)`,
   `CREATE INDEX IF NOT EXISTS cctv_events_location_time_idx ON cctv_events (location_id, event_timestamp DESC)`,
   `CREATE INDEX IF NOT EXISTS cctv_events_plate_idx ON cctv_events (plate_text)`,
   `CREATE INDEX IF NOT EXISTS cameras_location_enabled_idx ON cameras (location_id, enabled)`,

@@ -49,6 +49,7 @@ import {
   reportRows,
 } from './reportsData';
 import { useReportsData } from './useReportsData';
+import { StaggerView } from '../../components/StaggerView';
 
 type ReportCategory = 'all' | 'traffic' | 'revenue' | 'capacity';
 
@@ -324,7 +325,7 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
   });
 
   return (
-    <div className="reports-print space-y-4">
+    <StaggerView className="reports-print space-y-4">
       {/* Controls */}
       <div className="slotix-no-print flex flex-wrap items-center gap-2 sm:gap-3">
         <div className="inline-flex rounded-xl border border-white/[0.07] bg-[#13151b] p-1">
@@ -669,7 +670,7 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
           Updating report for the selected range…
         </div>
       )}
-    </div>
+    </StaggerView>
   );
 }
 

@@ -1,9 +1,21 @@
 import React from 'react';
-import { ArrowDownLeft, ArrowUpRight, Camera, Check, Pencil, RefreshCw, ScanLine, X } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Camera, Check, Clock3, Pencil, RefreshCw, ScanLine, X } from 'lucide-react';
 import { apiBlob, apiRequest } from '../../services/api';
 import { EmptyState, PanelCard, StatusPill } from '../../components/ui/SlotixUI';
 import { formatRelativeTime } from '../../utils/format';
 import { useToast } from '../../components/Toast';
+import { PlateFilterBar } from '../../components/PlateFilterBar';
+import {
+  formatElapsedDuration,
+  formatExactDetectionTime,
+  getDetectionElapsedSeconds,
+  getDetectionTimestamp,
+  getSessionElapsedSeconds,
+  matchesPlateFilters,
+  plateQueryParams,
+  resolvePlateBounds,
+  type PlateQueryState,
+} from '../../lib/plateDetections';
 
 interface AnprEvent {
   id: number;
@@ -11,8 +23,14 @@ interface AnprEvent {
   eventType: string;
   confidence: number;
   eventTimestamp: string;
+  detectedAt?: string | null;
+  elapsedSeconds?: number;
+  sessionElapsedSeconds?: number | null;
+  sessionStartedAt?: string | null;
+  bayRef?: string | null;
   cameraName: string;
   locationName: string;
+  sourceCameraId?: string;
   cameraDirection: string | null;
   matchStatus: string | null;
   reviewStatus: string;
@@ -126,6 +144,7 @@ function minimalEventFromSse(raw: SseEvent, name: string, location: string): Anp
     plateImageRef: null,
     confidenceLabel: `${Math.round(raw.confidence * 100)}%`,
     engine: 'fast-alpr',
+    detectedAt: raw.eventTimestamp,
   };
 }
 
@@ -143,17 +162,50 @@ export function AnprActivityPanel({ onOpenSection }: { onOpenSection?: () => voi
   const [editingId, setEditingId] = React.useState<number | null>(null);
   const [editValue, setEditValue] = React.useState('');
   const [lastUpdated, setLastUpdated] = React.useState<number | null>(null);
-  const [search, setSearch] = React.useState('');
-  const [dateFilter, setDateFilter] = React.useState('all');
+  const [filters, setFilters] = React.useState<PlateQueryState>({
+    q: '',
+    range: 'all',
+    from: '',
+    to: '',
+  });
+  const [debouncedQuery, setDebouncedQuery] = React.useState('');
+  const [nowMs, setNowMs] = React.useState(() => Date.now());
   const [activeCameras, setActiveCameras] = React.useState(0);
   const seenIds = React.useRef<Set<number>>(new Set());
   const [freshIds, setFreshIds] = React.useState<number[]>([]);
   const [sseMode, setSseMode] = React.useState<'none' | 'connecting' | 'open'>('none');
   const sseCleanupRef = React.useRef<(() => void) | null>(null);
+  const queryParamsRef = React.useRef('');
+
+  // Debounce the search term so backend queries stay light while typing.
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(filters.q.trim()), 220);
+    return () => window.clearTimeout(timer);
+  }, [filters.q]);
+
+  // Tick every second so time-lapse labels advance live.
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const apiBounds = React.useMemo(
+    () => resolvePlateBounds({ ...filters, q: debouncedQuery }),
+    [filters.range, filters.from, filters.to, debouncedQuery]
+  );
+  const clientBounds = React.useMemo(
+    () => resolvePlateBounds(filters),
+    [filters.q, filters.range, filters.from, filters.to]
+  );
+  queryParamsRef.current = plateQueryParams(apiBounds);
+  const queryString = queryParamsRef.current;
 
   const load = React.useCallback(async () => {
+    const params = queryParamsRef.current;
     const [eventsResult, camerasResult] = await Promise.allSettled([
-      apiRequest<{ events: AnprEvent[] }>('/api/cctv-events?limit=40'),
+      apiRequest<{ events: AnprEvent[] }>(
+        `/api/cctv-events?limit=150${params ? `&${params}` : ''}`
+      ),
       apiRequest<{ cameras: Array<{ id: number; enabled: boolean; status: string; name: string; locationName: string }> }>('/api/cameras?limit=100'),
     ]);
     const eventsRes = eventsResult.status === 'fulfilled' ? eventsResult.value : null;
@@ -317,9 +369,16 @@ export function AnprActivityPanel({ onOpenSection }: { onOpenSection?: () => voi
     }
   };
 
-  const filtered = search.trim()
-    ? events.filter((e) => e.plateText.toUpperCase().includes(search.trim().toUpperCase()))
-    : events;
+  // Re-query the backend after the debounced filters change.
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => void load(), 180);
+    return () => window.clearTimeout(timer);
+  }, [queryString, load]);
+
+  const filtered = React.useMemo(
+    () => events.filter((event) => matchesPlateFilters(event, clientBounds)),
+    [events, clientBounds]
+  );
   const metrics = EventMetrics({ events: filtered });
   const plates = filtered.filter((e) => e.plateText && e.plateText.trim().length > 0).length;
   const pending = events.filter((event) => event.requiresReview).length;
@@ -365,6 +424,14 @@ export function AnprActivityPanel({ onOpenSection }: { onOpenSection?: () => voi
         </div>
       </div>
 
+      <PlateFilterBar
+        value={filters}
+        onChange={setFilters}
+        resultCount={filtered.length}
+        totalCount={events.length}
+        className="mb-3"
+      />
+
       {loading ? (
         <div className="space-y-2">
           {[0, 1, 2].map((row) => (
@@ -381,9 +448,13 @@ export function AnprActivityPanel({ onOpenSection }: { onOpenSection?: () => voi
           title="No detections yet"
           message="Plate reads appear here automatically once an RTSP camera is scanning. Add a camera in the RTSP Cameras panel to start detection."
         />
+      ) : filtered.length === 0 ? (
+        <div className="rounded-lg border border-[#262932] bg-[#1a1e28]/50 px-3 py-6 text-center text-[11px] text-[#94a3b8]">
+          No detections match the current search or date range.
+        </div>
       ) : (
         <ul className="divide-y divide-[#262932]/80">
-          {events.map((event) => (
+          {filtered.map((event) => (
             <li key={event.id} className={`flex items-center gap-3 py-2.5 first:pt-0 last:pb-0 ${freshIds.includes(event.id) ? 'rounded-md bg-[#e07a5f]/10 pl-1.5' : ''}`}>
               {event.vehicleImageRef ? (
                 <EvidenceThumb eventId={event.id} alt={`Vehicle for ${event.plateText}`} />
@@ -421,8 +492,29 @@ export function AnprActivityPanel({ onOpenSection }: { onOpenSection?: () => voi
                 </div>
                 <div className="mt-0.5 truncate text-[10px] text-[#64748b]">
                   {event.confidenceLabel ? event.confidenceLabel + ' · ' : ''}
-                  {event.cameraName} · {event.locationName} · {event.cameraDirection || 'both'} · {formatRelativeTime(event.eventTimestamp)}
-                  {event.engine ? ' · ' + (event.engine === 'fast-alpr' ? 'fast-alpr' : 'local') : ''}
+                  {event.cameraName} · {event.locationName}
+                  {event.bayRef ? ` · Bay ${event.bayRef}` : ''}
+                  {event.cameraDirection ? ` · ${event.cameraDirection}` : ''}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px]">
+                  <span className="text-[#cbd5e1]">
+                    Arrival{' '}
+                    <span className="font-mono text-[#f8fafc]">
+                      {formatExactDetectionTime(getDetectionTimestamp(event))}
+                    </span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#e07a5f]/30 bg-[#e07a5f]/10 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-[#f28c6b]">
+                    <Clock3 className="h-2.5 w-2.5" />
+                    Time-lapse {formatElapsedDuration(getDetectionElapsedSeconds(event, nowMs))}
+                  </span>
+                  {(() => {
+                    const sessionElapsed = getSessionElapsedSeconds(event, nowMs);
+                    return sessionElapsed !== null ? (
+                      <span className="font-mono text-[9.5px] text-[#94a3b8]">
+                        Session {formatElapsedDuration(sessionElapsed)}
+                      </span>
+                    ) : null;
+                  })()}
                 </div>
                 {editingId === event.id && (
                   <div className="mt-1 flex items-center gap-1">
@@ -497,26 +589,12 @@ export function AnprActivityPanel({ onOpenSection }: { onOpenSection?: () => voi
             {lastUpdated ? `updated ${formatRelativeTime(new Date(lastUpdated).toISOString())}` : 'waiting for data'}
           </span>
           {events.length > 0 ? (
-            <span className="text-[9.5px] text-[#64748b]">{events.length} total</span>
+            <span className="text-[9.5px] text-[#64748b]">
+              {filtered.length} of {events.length} shown
+            </span>
           ) : null}
         </div>
         <div className="flex items-center gap-2">
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search plate…"
-            className="h-7 w-28 rounded-md border border-[#2e323c] bg-[#090a0d] px-2 text-[10px] text-[#f8fafc] placeholder:text-[#64748b]"
-          />
-          <select
-            value={dateFilter}
-            onChange={(e) => setDateFilter(e.target.value)}
-            className="h-7 rounded-md border border-[#2e323c] bg-[#090a0d] px-2 text-[10px] text-[#f8fafc]"
-          >
-            <option value="all">All dates</option>
-            <option value="today">Today</option>
-            <option value="24h">Last 24h</option>
-          </select>
           {onOpenSection && (
             <button
               type="button"

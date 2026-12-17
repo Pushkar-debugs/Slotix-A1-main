@@ -36,12 +36,28 @@ export function CommandKeycap({ onOpen, label = 'Quick switch' }: CommandKeycapP
     if (!ctx) return;
     let raf = 0;
     let last = performance.now();
+    let drawn = false;
 
     const tick = (now: number) => {
       const dt = Math.min(0.033, Math.max(0.001, (now - last) / 1000));
       last = now;
-      const press = springTo(pressSpring.current, pressedRef.current ? 1 : 0, dt, 460, 26);
-      const hover = springTo(hoverSpring.current, hoverRef.current ? 1 : 0, dt, 300, 24);
+      const pressTarget = pressedRef.current ? 1 : 0;
+      const hoverTarget = hoverRef.current ? 1 : 0;
+      const press = springTo(pressSpring.current, pressTarget, dt, 460, 26);
+      const hover = springTo(hoverSpring.current, hoverTarget, dt, 300, 24);
+
+      // Idle keycap: skip the expensive per-pixel SDF pass once springs settle.
+      if (
+        drawn &&
+        Math.abs(press - pressTarget) < 0.001 &&
+        Math.abs(hover - hoverTarget) < 0.001 &&
+        Math.abs(pressSpring.current.velocity) < 0.001 &&
+        Math.abs(hoverSpring.current.velocity) < 0.001
+      ) {
+        raf = window.requestAnimationFrame(tick);
+        return;
+      }
+      drawn = true;
 
       const scale = fitCanvas(canvas, KEY_W, KEY_H, KEY_W);
       const pw = canvas.width;

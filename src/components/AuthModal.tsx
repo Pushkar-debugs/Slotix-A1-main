@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion, useAnimationControls } from 'motion/react';
+import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from 'motion/react';
 import {
   AlertCircle,
   AtSign,
   Building2,
   CarFront,
+  Check,
   Eye,
   EyeOff,
   Loader2,
@@ -50,14 +51,91 @@ export function AuthModal({ onClose, initialMode = 'signin', standalone = false 
   const [googleBusy, setGoogleBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [errorPulse, setErrorPulse] = useState(false);
+  const [missingField, setMissingField] = useState<'email' | 'password' | null>(null);
+  const [dodgeX, setDodgeX] = useState(0);
+  const [signedIn, setSignedIn] = useState(false);
   const passwordShake = useAnimationControls();
+  const emailShake = useAnimationControls();
+  const reducedMotion = useReducedMotion();
   const pulseTimerRef = useRef<number | null>(null);
+  const fieldTimerRef = useRef<number | null>(null);
+  const submitRowRef = useRef<HTMLDivElement | null>(null);
+  const submitBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const passwordValid = password.length >= 8;
+  const fieldsReady = emailValid && passwordValid;
+
+  // Status line state: incomplete -> almost ready -> unlocked.
+  const signInStatus = fieldsReady
+    ? 'ready'
+    : emailValid || passwordValid || email.length > 0 || password.length > 0
+      ? 'almost'
+      : 'incomplete';
+  const statusText =
+    signInStatus === 'ready'
+      ? 'Unlocked — Sign In is ready'
+      : signInStatus === 'almost'
+        ? !emailValid
+          ? 'Almost ready — add a valid email'
+          : 'Almost ready — password needs 8+ characters'
+        : 'Fill both fields to unlock Sign In';
 
   useEffect(() => {
     return () => {
       if (pulseTimerRef.current) window.clearTimeout(pulseTimerRef.current);
+      if (fieldTimerRef.current) window.clearTimeout(fieldTimerRef.current);
     };
   }, []);
+
+  // Unlock the button as soon as both fields become valid; keep it centred.
+  useEffect(() => {
+    if (fieldsReady) setDodgeX(0);
+  }, [fieldsReady]);
+
+  const triggerFieldShake = (field: 'email' | 'password') => {
+    setMissingField(field);
+    const controls = field === 'email' ? emailShake : passwordShake;
+    void controls.start({
+      x: [0, -10, 10, -8, 8, -4, 4, 0],
+      transition: { duration: 0.44, ease: 'easeInOut' },
+    });
+    if (fieldTimerRef.current) window.clearTimeout(fieldTimerRef.current);
+    fieldTimerRef.current = window.setTimeout(() => setMissingField(null), 680);
+  };
+
+  const handleRowPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (reducedMotion || fieldsReady || mode !== 'signin' || submitting || signedIn) return;
+    // Only dodge for hover-capable pointers; touch and keyboard keep normal tap/Enter.
+    if (typeof window !== 'undefined' && window.matchMedia && !window.matchMedia('(hover: hover)').matches) {
+      return;
+    }
+    const row = submitRowRef.current;
+    const btn = submitBtnRef.current;
+    if (!row || !btn) return;
+    const rowRect = row.getBoundingClientRect();
+    const btnRect = btn.getBoundingClientRect();
+    const rowCenterY = rowRect.top + rowRect.height / 2;
+    // Ignore pointers that are well above or below the action row.
+    if (Math.abs(e.clientY - rowCenterY) > rowRect.height / 2 + 30) return;
+    const btnCenter = btnRect.left + btnRect.width / 2;
+    const dx = e.clientX - btnCenter;
+    const approachRadius = btnRect.width / 2 + 56;
+    if (Math.abs(dx) > approachRadius) return;
+    const halfW = btnRect.width / 2;
+    const maxShift = Math.max(0, (rowRect.width - btnRect.width) / 2 - 4);
+    if (maxShift < 8) return;
+    // Push the pill away from the cursor, clamped inside the row bounds.
+    let direction = dx >= 0 ? -1 : 1;
+    let desired = Math.min(maxShift, Math.abs(dx) + halfW + 42);
+    // If the pill is already cornered on the away side, slip to the other side.
+    const currentShift = btnCenter - (rowRect.left + rowRect.width / 2);
+    if (Math.abs(currentShift) >= maxShift - 1 && Math.sign(currentShift) === direction) {
+      direction = -direction;
+      desired = Math.min(maxShift, halfW + 72);
+    }
+    setDodgeX(direction * Math.round(desired));
+  };
 
   // Chrome can autofill a saved password into a freshly rendered sign-in form, which
   // makes it look like the app ships a ready-made password. The field is meant to
@@ -100,7 +178,15 @@ export function AuthModal({ onClose, initialMode = 'signin', standalone = false 
     setMode(next);
     setErrorMsg(null);
     setErrorPulse(false);
+    setDodgeX(0);
+    setMissingField(null);
+    setSignedIn(false);
   };
+
+  const waitForConfirmation = () =>
+    new Promise<void>((resolve) => {
+      window.setTimeout(resolve, reducedMotion ? 0 : 650);
+    });
 
   const handleGoogle = async () => {
     setErrorMsg(null);
@@ -108,7 +194,9 @@ export function AuthModal({ onClose, initialMode = 'signin', standalone = false 
     setGoogleBusy(true);
     try {
       await signInWithGoogle();
+      setSignedIn(true);
       notify('Signed in to Slotix Ecosystem.', 'success');
+      await waitForConfirmation();
       onClose();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to complete Google sign-in.');
@@ -120,6 +208,14 @@ export function AuthModal({ onClose, initialMode = 'signin', standalone = false 
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    if (!fieldsReady) {
+      triggerFieldShake(!emailValid ? 'email' : 'password');
+      return;
+    }
+    if (mode === 'register' && fullName.trim().length < 2) {
+      setErrorMsg('Please enter your full name.');
+      return;
+    }
     captureEntryTransitionOrigin(cardRef.current);
     setSubmitting(true);
     try {
@@ -127,13 +223,9 @@ export function AuthModal({ onClose, initialMode = 'signin', standalone = false 
         // The server reads the account role from the profile and the app
         // redirects to that role's dashboard, so no role tab is needed.
         await signInWithEmail(email, password);
+        setSignedIn(true);
         notify('Welcome back to Slotix Ecosystem.', 'success');
       } else {
-        if (fullName.trim().length < 2) {
-          setErrorMsg('Please enter your full name.');
-          setSubmitting(false);
-          return;
-        }
         await registerWithEmail({
           fullName,
           username,
@@ -142,8 +234,10 @@ export function AuthModal({ onClose, initialMode = 'signin', standalone = false 
           phone,
           accountType: 'customer',
         });
+        setSignedIn(true);
         notify('Account created and signed in.', 'success');
       }
+      await waitForConfirmation();
       onClose();
     } catch (err) {
       const raw = err instanceof Error ? err.message : 'Authentication failed.';
@@ -407,7 +501,7 @@ export function AuthModal({ onClose, initialMode = 'signin', standalone = false 
           </AnimatePresence>
 
           {/* Email / Password Form */}
-          <form onSubmit={handleEmailSubmit} autoComplete="off" className="space-y-3.5">
+          <form onSubmit={handleEmailSubmit} autoComplete="off" noValidate className="space-y-3.5">
             <AnimatePresence initial={false}>
               {mode === 'register' && (
                 <motion.label
@@ -471,30 +565,55 @@ export function AuthModal({ onClose, initialMode = 'signin', standalone = false 
               )}
             </AnimatePresence>
 
-            <label className="block space-y-1">
-              <span className="text-xs font-medium text-[#94a3b8]">Email Address</span>
-              <div className="relative">
-                <Mail className="w-4 h-4 text-[#94a3b8] absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => {
-                    setEmail(e.target.value);
-                    clearAuthError();
-                  }}
-                  placeholder="Enter email"
-                  className={`w-full min-h-[44px] rounded-xl bg-[#1a1e28] border focus:outline-none pl-9 pr-3 py-2.5 text-sm text-[#f8fafc] placeholder:text-[#94a3b8]/60 ${errorMsg ? 'border-rose-500/60 focus:border-rose-400' : 'border-[#2e323c] focus:border-[#e07a5f]'}`}
-                />
-              </div>
-            </label>
+            <motion.div animate={emailShake}>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-[#94a3b8]">Email Address</span>
+                <div className="relative flex items-center">
+                  <Mail
+                    aria-hidden="true"
+                    className="w-4 h-4 text-[#94a3b8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  />
+                  <input
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      clearAuthError();
+                    }}
+                    placeholder="Enter email"
+                    className={`w-full min-h-[44px] rounded-xl bg-[#1a1e28] border focus:outline-none pl-10 pr-10 py-2.5 text-sm text-[#f8fafc] placeholder:text-[#94a3b8]/60 ${errorMsg || missingField === 'email' ? 'border-rose-500/60 focus:border-rose-400' : 'border-[#2e323c] focus:border-[#e07a5f]'} ${missingField === 'email' ? 'slotix-auth-error-pulse' : ''}`}
+                  />
+                  <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-2">
+                    <AnimatePresence>
+                      {emailValid && (
+                        <motion.span
+                          key="email-check"
+                          aria-hidden="true"
+                          initial={{ scale: 0, opacity: 0 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          exit={{ scale: 0, opacity: 0 }}
+                          transition={{ duration: 0.22, ease: [0.3, 1.6, 0.5, 1] }}
+                          className="pointer-events-none flex h-5 w-5 items-center justify-center rounded-full bg-[#e07a5f]/20 text-[#f28c6b] shadow-[0_0_14px_-4px_rgba(224,122,95,0.8)]"
+                        >
+                          <Check className="h-3.5 w-3.5" strokeWidth={3} />
+                        </motion.span>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                </div>
+              </label>
+            </motion.div>
 
             <motion.div animate={passwordShake}>
               <label className="block space-y-1">
                 <span className="text-xs font-medium text-[#94a3b8]">Password</span>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-[#94a3b8] absolute left-3 top-1/2 -translate-y-1/2" />
+                <div className="relative flex items-center">
+                  <Lock
+                    aria-hidden="true"
+                    className="w-4 h-4 text-[#94a3b8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  />
                   <input
                     ref={passwordInputRef}
                     type={showPassword ? 'text' : 'password'}
@@ -508,16 +627,33 @@ export function AuthModal({ onClose, initialMode = 'signin', standalone = false 
                       clearAuthError();
                     }}
                     placeholder="Enter password"
-                    className={`w-full min-h-[44px] rounded-xl bg-[#1a1e28] border focus:outline-none pl-9 pr-11 py-2.5 text-sm text-[#f8fafc] placeholder:text-[#94a3b8]/60 ${errorMsg ? 'border-rose-500/60 focus:border-rose-400' : 'border-[#2e323c] focus:border-[#e07a5f]'} ${errorPulse ? 'slotix-auth-error-pulse' : ''}`}
+                    className={`w-full min-h-[44px] rounded-xl bg-[#1a1e28] border focus:outline-none pl-10 pr-[72px] py-2.5 text-sm text-[#f8fafc] placeholder:text-[#94a3b8]/60 ${errorMsg || missingField === 'password' ? 'border-rose-500/60 focus:border-rose-400' : 'border-[#2e323c] focus:border-[#e07a5f]'} ${errorPulse || missingField === 'password' ? 'slotix-auth-error-pulse' : ''}`}
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((v) => !v)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-[#94a3b8] hover:text-[#f8fafc] cursor-pointer"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+                  <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-2">
+                    <AnimatePresence>
+                      {password.length > 0 && (
+                        <motion.span
+                          key="password-check"
+                          aria-hidden="true"
+                          initial={{ scale: 0, opacity: 0 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          exit={{ scale: 0, opacity: 0 }}
+                          transition={{ duration: 0.22, ease: [0.3, 1.6, 0.5, 1] }}
+                          className={`pointer-events-none flex h-5 w-5 items-center justify-center rounded-full ${passwordValid ? 'bg-[#e07a5f]/20 text-[#f28c6b] shadow-[0_0_14px_-4px_rgba(224,122,95,0.8)]' : 'bg-white/[0.06] text-[#64748b]'}`}
+                        >
+                          <Check className="h-3.5 w-3.5" strokeWidth={3} />
+                        </motion.span>
+                      )}
+                    </AnimatePresence>
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-[#94a3b8] hover:text-[#f8fafc] cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
               </label>
             </motion.div>
@@ -552,56 +688,114 @@ export function AuthModal({ onClose, initialMode = 'signin', standalone = false 
               )}
             </AnimatePresence>
 
-            <button
-              type="submit"
-              disabled={submitting || googleBusy}
-              aria-busy={submitting}
-              className={`relative w-full min-h-[44px] overflow-hidden rounded-xl py-2.5 text-sm font-semibold text-[#140c09] slotix-transition slotix-press flex items-center justify-center gap-2 ${
-                submitting
-                  ? 'bg-[#e07a5f] cursor-wait shadow-[0_0_34px_-10px_rgba(224,122,95,0.95)]'
-                  : 'bg-[#e07a5f] hover:bg-[#f28c6b] disabled:opacity-60 cursor-pointer'
-              }`}
+            <div
+              ref={submitRowRef}
+              onPointerMove={handleRowPointerMove}
+              className="relative flex h-14 items-center justify-center"
             >
-              {submitting && (
-                <motion.span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 bg-[linear-gradient(100deg,transparent_20%,rgba(255,255,255,0.42)_50%,transparent_80%)]"
-                  initial={{ x: '-120%' }}
-                  animate={{ x: '120%' }}
-                  transition={{ duration: 0.9, repeat: Infinity, ease: 'easeInOut' }}
-                />
-              )}
-              <span className="relative z-10 inline-flex items-center justify-center gap-2">
-                <AnimatePresence mode="wait" initial={false}>
-                  {submitting ? (
-                    <motion.span
-                      key="auth-submit-busy"
-                      initial={{ opacity: 0, y: 4 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -4 }}
-                      transition={{ duration: 0.15 }}
-                      className="inline-flex items-center gap-2"
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="h-4 w-4 rounded-full border-2 border-[#140c09]/30 border-t-[#140c09] animate-spin"
-                      />
-                      {mode === 'signin' ? 'Verifying…' : 'Creating account…'}
-                    </motion.span>
+              <motion.button
+                ref={submitBtnRef}
+                type="submit"
+                disabled={submitting || googleBusy}
+                aria-busy={submitting}
+                animate={{ x: fieldsReady || reducedMotion ? 0 : dodgeX }}
+                transition={{ duration: 0.35, ease: [0.3, 1.6, 0.5, 1] }}
+                className={`relative min-h-[44px] min-w-[148px] overflow-hidden rounded-full px-7 py-3 text-sm font-semibold text-[#140c09] inline-flex items-center justify-center gap-2 outline-none focus-visible:ring-2 focus-visible:ring-[#f28c6b]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#13151b] ${
+                  submitting
+                    ? 'bg-[#e07a5f] cursor-wait shadow-[0_0_34px_-10px_rgba(224,122,95,0.95)]'
+                    : signedIn
+                      ? 'bg-[#f28c6b] cursor-default shadow-[0_0_34px_-8px_rgba(242,140,107,0.9)]'
+                      : fieldsReady
+                        ? 'bg-[linear-gradient(135deg,#e07a5f,#f28c6b)] hover:bg-[#f28c6b] cursor-pointer shadow-[0_0_30px_-6px_rgba(224,122,95,0.85)] ring-1 ring-[#f28c6b]/50'
+                        : 'bg-[#e07a5f] hover:bg-[#f28c6b] cursor-pointer'
+                }`}
+              >
+                {submitting && (
+                  <motion.span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-[linear-gradient(100deg,transparent_20%,rgba(255,255,255,0.42)_50%,transparent_80%)]"
+                    initial={{ x: '-120%' }}
+                    animate={{ x: '120%' }}
+                    transition={{ duration: 0.9, repeat: Infinity, ease: 'easeInOut' }}
+                  />
+                )}
+                <span className="relative z-10 inline-flex items-center justify-center gap-2 whitespace-nowrap">
+                  <AnimatePresence mode="wait" initial={false}>
+                    {signedIn ? (
+                      <motion.span
+                        key="auth-submit-signed-in"
+                        initial={{ opacity: 0, scale: 0.85 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.18, ease: [0.3, 1.6, 0.5, 1] }}
+                        className="inline-flex items-center gap-2"
+                      >
+                        <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#140c09]/15">
+                          <Check className="h-3 w-3" strokeWidth={3} />
+                        </span>
+                        {mode === 'signin' ? 'Signed in' : 'Account created'}
+                      </motion.span>
+                    ) : submitting ? (
+                      <motion.span
+                        key="auth-submit-busy"
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.15 }}
+                        className="inline-flex items-center gap-2"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="h-4 w-4 rounded-full border-2 border-[#140c09]/30 border-t-[#140c09] animate-spin"
+                        />
+                        {mode === 'signin' ? 'Taking you in...' : 'Creating account...'}
+                      </motion.span>
+                    ) : (
+                      <motion.span
+                        key="auth-submit-idle"
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.15 }}
+                      >
+                        {mode === 'signin' ? 'Sign In' : 'Create Account'}
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
+                </span>
+              </motion.button>
+            </div>
+
+            <AnimatePresence mode="wait" initial={false}>
+              {mode === 'signin' && !signedIn && !submitting && (
+                <motion.p
+                  key={`auth-status-${signInStatus}`}
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 4 }}
+                  transition={{ duration: 0.18 }}
+                  className={`text-[11px] text-center inline-flex w-full items-center justify-center gap-1.5 ${
+                    signInStatus === 'ready'
+                      ? 'text-[#f28c6b]'
+                      : signInStatus === 'almost'
+                        ? 'text-[#cbd5e1]'
+                        : 'text-[#94a3b8]'
+                  }`}
+                >
+                  {signInStatus === 'ready' ? (
+                    <Check className="h-3 w-3 shrink-0" strokeWidth={3} />
                   ) : (
-                    <motion.span
-                      key="auth-submit-idle"
-                      initial={{ opacity: 0, y: 4 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -4 }}
-                      transition={{ duration: 0.15 }}
-                    >
-                      {mode === 'signin' ? 'Sign In' : 'Create Account'}
-                    </motion.span>
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        signInStatus === 'almost' ? 'bg-[#e07a5f]' : 'bg-[#64748b]'
+                      }`}
+                    />
                   )}
-                </AnimatePresence>
-              </span>
-            </button>
+                  {statusText}
+                </motion.p>
+              )}
+            </AnimatePresence>
           </form>
 
           <div className="space-y-2 text-center">

@@ -445,6 +445,8 @@ export const cctvEvents = pgTable(
     sourceEventId: text('source_event_id').notNull().unique(),
     eventType: text('event_type').notNull(), // 'vehicle_entry' | 'vehicle_exit' | 'plate_read' | 'occupancy_change' | 'mismatch_alert'
     eventTimestamp: timestamp('event_timestamp', { withTimezone: true }).notNull(),
+    // Exact detection/arrival capture time (UTC). Falls back to eventTimestamp for legacy rows.
+    detectedAt: timestamp('detected_at', { withTimezone: true }),
     confidence: doublePrecision('confidence').notNull(),
     plateText: text('plate_text').default(''),
     matchedBookingRef: text('matched_booking_ref').default(''),
@@ -460,6 +462,8 @@ export const cctvEvents = pgTable(
     // 'unmatched' | 'booking_matched' | 'session_open' | 'session_closed' | 'no_slot'
     matchStatus: text('match_status').default('unmatched'),
     sessionId: integer('session_id').references(() => parkingSessions.id, { onDelete: 'set null' }),
+    // Bay/slot code captured when the plate matches a booking or session.
+    bayRef: text('bay_ref').default(''),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [

@@ -17,6 +17,7 @@ import { LiveOperationsClock } from '../dashboards/LiveOperationsClock';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { DEMO_MANAGER_FEEDBACK, DEMO_MANAGER_TICKETS } from '../../lib/demoData';
 import { formatDateTime } from '../../utils/format';
+import { StaggerView } from '../../components/StaggerView';
 
 export interface ManagerLocationOption {
   id: number;
@@ -281,7 +282,7 @@ export function ManagerTimePanel(_props: { locations: ManagerLocationOption[] })
   );
 
   return (
-    <div className="space-y-4">
+    <StaggerView className="space-y-4">
       <SectionHeader
         subtitle="Active sessions whose elapsed time exceeds their permitted parking duration (15 minute grace)."
         action={
@@ -616,7 +617,7 @@ export function ManagerTimePanel(_props: { locations: ManagerLocationOption[] })
           </table>
         </SurfaceCard>
       )}
-    </div>
+    </StaggerView>
   );
 }
 
@@ -816,7 +817,7 @@ export function ManagerFeedbackPanel(_props: { locations: ManagerLocationOption[
   );
 
   return (
-    <div className="space-y-5">
+    <StaggerView className="space-y-5">
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <MiniStat label="Open reports" value={openCount} tone={openCount > 0 ? 'amber' : 'accent'} />
@@ -1028,6 +1029,6 @@ export function ManagerFeedbackPanel(_props: { locations: ManagerLocationOption[
           )
         )}
       </section>
-    </div>
+    </StaggerView>
   );
 }

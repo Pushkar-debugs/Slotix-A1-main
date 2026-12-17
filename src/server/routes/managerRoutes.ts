@@ -753,6 +753,7 @@ managerRouter.post('/cctv/test-event', async (req: AuthRequest, res) => {
         ? parsed.data.customEventId
         : `TEST-ADAPTER-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
+    const detectedAt = new Date();
     const inserted = await db
       .insert(cctvEvents)
       .values({
@@ -761,7 +762,8 @@ managerRouter.post('/cctv/test-event', async (req: AuthRequest, res) => {
         locationId: cam.locationId,
         sourceEventId,
         eventType: parsed.data.eventType,
-        eventTimestamp: new Date(),
+        eventTimestamp: detectedAt,
+        detectedAt,
         confidence: parsed.data.confidence,
         plateText: parsed.data.plateText.toUpperCase(),
         reviewStatus: 'pending',

@@ -31,6 +31,7 @@ import { DashboardHeroArt } from '../dashboards/DashboardHeroArt';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { DEMO_SA_LOCATIONS, DEMO_SA_OVERVIEW } from '../../lib/demoData';
 import superAdminGlobe from '../../assets/super-admin-globe.jpg';
+import { StaggerView } from '../../components/StaggerView';
 import {
   AnimatedNumber,
   EqualizerBars,
@@ -87,7 +88,7 @@ export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashbo
   const filtered = Boolean(locationFilter);
 
   return (
-    <div className="space-y-4">
+    <StaggerView className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-xl font-bold tracking-tight text-[#f8fafc]">Platform Dashboard</h1>
@@ -518,7 +519,7 @@ export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashbo
           <Camera className="h-3 w-3" /> {cameras?.scanning ?? 0} cameras scanning
         </span>
       </div>
-    </div>
+    </StaggerView>
   );
 }
 

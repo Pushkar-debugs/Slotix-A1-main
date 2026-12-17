@@ -17,6 +17,7 @@ import {
 import { AnimatedNumber } from '../../components/ui/SlotixUI';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { DEMO_SA_FINANCE } from '../../lib/demoData';
+import { StaggerView } from '../../components/StaggerView';
 
 interface PlatformFinancialsProps {
   locationFilter: number | null;
@@ -66,7 +67,7 @@ export function PlatformFinancials({ locationFilter }: PlatformFinancialsProps) 
   );
 
   return (
-    <div className="space-y-4">
+    <StaggerView className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-xl font-bold tracking-tight text-[#f8fafc]">Platform Financials</h1>
@@ -188,6 +189,6 @@ export function PlatformFinancials({ locationFilter }: PlatformFinancialsProps) 
           )}
         </section>
       </div>
-    </div>
+    </StaggerView>
   );
 }

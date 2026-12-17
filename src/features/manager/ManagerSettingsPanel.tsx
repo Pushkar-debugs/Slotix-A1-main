@@ -6,6 +6,7 @@ import { useToast } from '../../components/Toast';
 import { useAuth } from '../../context/AuthContext';
 import { AvatarEditor } from '../../components/ProfileAvatar';
 import { UpiSettingsForm } from '../../components/UpiSettingsForm';
+import { StaggerView } from '../../components/StaggerView';
 
 const inputClass =
   'w-full rounded-lg border border-white/[0.08] bg-[#0f1117] px-3 py-2 text-xs text-[#f8fafc] placeholder:text-[#64748b] outline-none transition-colors focus:border-[#e07a5f] focus:ring-2 focus:ring-[#e07a5f]/20';
@@ -104,7 +105,7 @@ export function ManagerSettingsPanel() {
   };
 
   return (
-    <div className="space-y-5">
+    <StaggerView className="space-y-5">
       {/* Sub-navigation: one section at a time */}
       <nav className="slotix-profile-tabs" aria-label="Manager settings sections">
         {([
@@ -273,6 +274,6 @@ export function ManagerSettingsPanel() {
           </div>
         )}
       </div>
-    </div>
+    </StaggerView>
   );
 }

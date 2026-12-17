@@ -126,6 +126,7 @@ function broadcastScanEvent(event: {
   confidence: number;
   eventType: string;
   eventTimestamp: Date;
+  detectedAt?: Date;
   cameraId: number;
 }) {
   const row = JSON.stringify(event);
@@ -346,6 +347,7 @@ anprWorkerRouter.post('/scans', requireWorkerToken, async (req, res) => {
           sourceEventId,
           eventType,
           eventTimestamp,
+          detectedAt: eventTimestamp,
           confidence,
           plateText: validation.normalized,
           reviewStatus: confidence >= 0.85 ? 'confirmed' : 'pending',
@@ -424,6 +426,7 @@ anprWorkerRouter.post('/scans', requireWorkerToken, async (req, res) => {
       confidence: event.confidence,
       eventType: event.eventType,
       eventTimestamp: event.eventTimestamp,
+      detectedAt: event.detectedAt ?? event.eventTimestamp,
       cameraId: camera.id,
     });
 
@@ -443,6 +446,10 @@ anprWorkerRouter.post('/scans', requireWorkerToken, async (req, res) => {
         confidence: event.confidence,
         eventType: event.eventType,
         eventTimestamp: event.eventTimestamp,
+        detectedAt: event.detectedAt ?? event.eventTimestamp,
+        bayRef: event.bayRef ?? '',
+        locationId: event.locationId,
+        sessionId: event.sessionId,
       },
       automation,
       notified: recipients.length,

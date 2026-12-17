@@ -4,6 +4,7 @@ import { Car, Cctv, KeyRound, Lock, Save, ShieldCheck, UserRound } from 'lucide-
 import { apiRequest } from '../../services/api';
 import { UserProfile } from '../../types/slotix';
 import { AvatarEditor } from '../../components/ProfileAvatar';
+import { StaggerView } from '../../components/StaggerView';
 import {
   CardHeader,
   Field,
@@ -137,7 +138,7 @@ export function SettingsProfile({ profile, onProfileUpdated }: SettingsProfilePr
   };
 
   return (
-    <div className="space-y-5">
+    <StaggerView className="space-y-5">
       <div>
         <h1 className="font-display text-xl font-bold tracking-tight text-[#f8fafc]">Settings &amp; Profile</h1>
         <p className="mt-1 text-xs text-[#94a3b8]">
@@ -367,6 +368,6 @@ export function SettingsProfile({ profile, onProfileUpdated }: SettingsProfilePr
           </div>
         </section>
       )}
-    </div>
+    </StaggerView>
   );
 }

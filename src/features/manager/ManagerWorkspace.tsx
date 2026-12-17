@@ -14,6 +14,7 @@ import {
   Building2,
   Camera,
   CheckCircle2,
+  Clock3,
   CreditCard,
   FileText,
   Grid3X3,
@@ -39,12 +40,24 @@ import { PlateBadge } from '../../components/PlateBadge';
 import { useToast } from '../../components/Toast';
 import { DashboardSkeleton } from '../../components/ui/SlotixUI';
 import { HoldToDelete } from '../../components/HoldToDelete';
+import { PlateFilterBar } from '../../components/PlateFilterBar';
+import {
+  formatElapsedDuration,
+  formatExactDetectionTime,
+  getDetectionElapsedSeconds,
+  getDetectionTimestamp,
+  getSessionElapsedSeconds,
+  matchesPlateFilters,
+  plateQueryParams,
+  resolvePlateBounds,
+  type PlateQueryState,
+} from '../../lib/plateDetections';
 import { CameraLivePreview } from './CameraLivePreview';
 import { RoiPlateStrip, type RoiDetection } from './RoiPlateStrip';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { useAuth } from '../../context/AuthContext';
 import { CameraRecord, CctvEventRecord, LocationSummary, ParkingSlot, ParkingZone } from '../../types/slotix';
-import { formatDateTime, formatRelativeTime } from '../../utils/format';
+import { formatRelativeTime } from '../../utils/format';
 import { ManagerFeedbackPanel, ManagerTimePanel } from './ManagerOpsPanels';
 import { ManagerSettingsPanel } from './ManagerSettingsPanel';
 import {
@@ -55,6 +68,7 @@ import {
   DEMO_MANAGER_OPS,
 } from '../../lib/demoData';
 import { VideoInfoPanel } from './VideoInfoPanel';
+import { StaggerView } from '../../components/StaggerView';
 import {
   ManagerAnalyticsSnapshot,
   ManagerDashboardPanels,
@@ -485,6 +499,15 @@ export function ManagerWorkspace({
   const [cameraTotal, setCameraTotal] = useState(0);
   const [editingEventId, setEditingEventId] = useState<number | null>(null);
   const [plateDraft, setPlateDraft] = useState('');
+  // Search + From/To date-time filters for plate detection logs (Manager + Admin).
+  const [plateFilters, setPlateFilters] = useState<PlateQueryState>({
+    q: '',
+    range: 'all',
+    from: '',
+    to: '',
+  });
+  const [debouncedPlateQ, setDebouncedPlateQ] = useState('');
+  const [plateNowMs, setPlateNowMs] = useState(() => Date.now());
 
   // Camera CRUD form state. sourceType chooses RTSP camera vs uploaded-video camera.
   const [showCameraForm, setShowCameraForm] = useState(false);
@@ -672,11 +695,45 @@ export function ManagerWorkspace({
     setEditingCamera(false);
   }, [selectedLocId]);
 
-  // Load camera events when a camera is selected
+  // Debounced search + UTC bounds shared by client filtering and API queries.
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedPlateQ(plateFilters.q.trim()), 220);
+    return () => window.clearTimeout(timer);
+  }, [plateFilters.q]);
+
+  const plateApiParams = React.useMemo(
+    () =>
+      plateQueryParams(
+        resolvePlateBounds({ ...plateFilters, q: debouncedPlateQ })
+      ),
+    [debouncedPlateQ, plateFilters.range, plateFilters.from, plateFilters.to]
+  );
+  const plateClientBounds = React.useMemo(
+    () => resolvePlateBounds(plateFilters),
+    [plateFilters.q, plateFilters.range, plateFilters.from, plateFilters.to]
+  );
+  const filteredCctvEvents = React.useMemo(
+    () => cctvEvents.filter((event) => matchesPlateFilters(event, plateClientBounds)),
+    [cctvEvents, plateClientBounds]
+  );
+  const filteredCameraEvents = React.useMemo(
+    () => cameraEvents.filter((event) => matchesPlateFilters(event, plateClientBounds)),
+    [cameraEvents, plateClientBounds]
+  );
+
+  // Live time-lapse ticker for visible detection rows.
+  useEffect(() => {
+    if (section !== 'cctv' && section !== 'dashboard') return;
+    const timer = window.setInterval(() => setPlateNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [section]);
+
+  // Load camera events when a camera is selected or filters change.
   useEffect(() => {
     if (selectedCameraId) {
+      const filterPart = plateApiParams ? `&${plateApiParams}` : '';
       void apiRequest<{ events: CctvEventRecord[]; total?: number }>(
-        `/api/cctv-events?cameraId=${selectedCameraId}&limit=100`
+        `/api/cctv-events?cameraId=${selectedCameraId}&limit=100${filterPart}`
       )
         .then((res) => {
           setCameraEvents(res.events);
@@ -690,7 +747,37 @@ export function ManagerWorkspace({
       setCameraEvents([]);
       setCameraTotal(0);
     }
-  }, [selectedCameraId]);
+  }, [selectedCameraId, plateApiParams]);
+
+  // Query backend with q/from/to/locationId when filters change (Manager + Admin scoped).
+  useEffect(() => {
+    if (demoMode || section !== 'cctv') return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams();
+      params.set('limit', '100');
+      if (selectedLocId) params.set('locationId', String(selectedLocId));
+      if (plateApiParams) {
+        const extra = new URLSearchParams(plateApiParams);
+        extra.forEach((value, key) => params.set(key, value));
+      }
+      void apiRequest<{ events: CctvEventRecord[]; total?: number }>(
+        `/api/cctv-events?${params.toString()}`
+      )
+        .then((res) => {
+          if (cancelled) return;
+          startTransition(() => {
+            setCctvEvents(res.events);
+            setCctvTotal(res.total ?? res.events.length);
+          });
+        })
+        .catch(() => undefined);
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [demoMode, section, selectedLocId, plateApiParams]);
 
   // True while at least one assigned camera is enabled for scanning, or the
   // ANPR worker reports a live stream. Used to start the live plate poll.
@@ -716,9 +803,9 @@ export function ManagerWorkspace({
   useEffect(() => {
     if (demoMode || !anyCameraScanning) return;
     if (section !== 'dashboard' && section !== 'cctv') return;
-    const eventQuery = selectedLocId
-      ? `?limit=100&locationId=${selectedLocId}`
-      : '?limit=100';
+    const eventQuery = `${selectedLocId ? `?limit=100&locationId=${selectedLocId}` : '?limit=100'}${
+      plateApiParams ? `${selectedLocId ? '&' : '?'}${plateApiParams}` : ''
+    }`;
     let cancelled = false;
     let timeoutId: number | null = null;
 
@@ -741,7 +828,9 @@ export function ManagerWorkspace({
           }
           if (selectedCameraId) {
             const camRes = await apiRequest<{ events: CctvEventRecord[]; total?: number }>(
-              `/api/cctv-events?cameraId=${selectedCameraId}&limit=100`
+              `/api/cctv-events?cameraId=${selectedCameraId}&limit=100${
+                plateApiParams ? `&${plateApiParams}` : ''
+              }`
             );
             if (cancelled) return;
             startTransition(() => {
@@ -767,7 +856,7 @@ export function ManagerWorkspace({
       cancelled = true;
       if (timeoutId !== null) window.clearTimeout(timeoutId);
     };
-  }, [selectedCameraId, anyCameraScanning, selectedLocId, section, demoMode]);
+  }, [selectedCameraId, anyCameraScanning, selectedLocId, section, demoMode, plateApiParams]);
 
   const handleSavePlate = async (eventId: number) => {
     const normalized = plateDraft.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -1255,13 +1344,13 @@ export function ManagerWorkspace({
   // and low-confidence reads are grouped under Needs Review until corrected.
   const cleanEvents: CctvEventRecord[] = [];
   const reviewEvents: CctvEventRecord[] = [];
-  for (const ev of cctvEvents) {
+  for (const ev of filteredCctvEvents) {
     if (isCleanPlate(ev)) cleanEvents.push(ev);
     else reviewEvents.push(ev);
   }
 
   // Selected camera first, so its ROI strip shows only that stream's reads.
-  const roiEvents = selectedCameraId ? cameraEvents : cctvEvents;
+  const roiEvents = selectedCameraId ? filteredCameraEvents : filteredCctvEvents;
 
   // Demo reads lead the ROI strip so a rehearsal never shows an empty feed.
   const roiDetections: RoiDetection[] = [
@@ -1323,7 +1412,7 @@ export function ManagerWorkspace({
         </div>
 
         {/* Each tab fades in on its own; the header stays mounted for instant clicks. */}
-        <div key={section} className="slotix-fast-in space-y-5">
+        <StaggerView key={section} className="space-y-5">
         {/* 1. LOCATION DASHBOARD */}
         {section === 'dashboard' && !dashboard && loading && <DashboardSkeleton />}
 
@@ -2045,26 +2134,28 @@ export function ManagerWorkspace({
                       <div className="px-4 py-3 border-b border-[#262932] flex items-center justify-between text-xs">
                         <span className="font-semibold text-white">Recent Plate Detections</span>
                         <span className="text-[#94a3b8] font-mono">
-                          {cameraTotal || cameraEvents.length} detections
+                          {filteredCameraEvents.length} / {cameraTotal || cameraEvents.length} detections
                         </span>
                       </div>
 
-                      {cameraEvents.length > 0 && (
+                      {filteredCameraEvents.length > 0 && (
                         <PlateBulkDeleteControl
-                          rows={cameraEvents}
+                          rows={filteredCameraEvents}
                           busy={busyKey === 'bulk-delete-events'}
                           scopeLabel="this camera"
                           onDeleteIds={(ids, scope) => void handleBulkDeleteEvents(ids, scope)}
                         />
                       )}
 
-                      {cameraEvents.length === 0 ? (
+                      {filteredCameraEvents.length === 0 ? (
                         <div className="p-6 text-center text-xs text-[#94a3b8]">
-                          No plate detections yet. Scanning will capture plates automatically.
+                          {cameraEvents.length === 0
+                            ? 'No plate detections yet. Scanning will capture plates automatically.'
+                            : 'No detections match the current search or date range.'}
                         </div>
                       ) : (
                         <div className="divide-y divide-[#262932]/80 max-h-[300px] overflow-y-auto">
-                          {cameraEvents.map((ev) => {
+                          {filteredCameraEvents.map((ev) => {
                             const warnings = plateWarnings(ev);
                             const improper = warnings.length > 0;
                             const isEditing = editingEventId === ev.id;
@@ -2164,8 +2255,21 @@ export function ManagerWorkspace({
                                     </div>
                                   </div>
                                 )}
-                                <div className="text-[10px] text-[#64748b]">
-                                  {formatDateTime(ev.eventTimestamp)} · Confidence: {(ev.confidence * 100).toFixed(1)}% · {ev.reviewStatus}
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-[#64748b]">
+                                  <span>
+                                    Arrival{' '}
+                                    <span className="font-mono text-[#cbd5e1]">
+                                      {formatExactDetectionTime(getDetectionTimestamp(ev))}
+                                    </span>
+                                  </span>
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-[#e07a5f]/30 bg-[#e07a5f]/10 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-[#f28c6b]">
+                                    <Clock3 className="h-2.5 w-2.5" />
+                                    Time-lapse {formatElapsedDuration(getDetectionElapsedSeconds(ev, plateNowMs))}
+                                  </span>
+                                  {ev.bayRef ? <span>Bay {ev.bayRef}</span> : null}
+                                  <span>
+                                    {(ev.confidence * 100).toFixed(1)}% · {ev.reviewStatus}
+                                  </span>
                                 </div>
                               </div>
                             );
@@ -2184,7 +2288,18 @@ export function ManagerWorkspace({
             </div>
 
             {/* Accurate Plate Detections (clean plates only) + Needs Review group */}
-            {cctvEvents.length > 0 && (
+            <PlateFilterBar
+              value={plateFilters}
+              onChange={setPlateFilters}
+              resultCount={filteredCctvEvents.length}
+              totalCount={cctvEvents.length}
+            />
+            {cctvEvents.length > 0 && filteredCctvEvents.length === 0 && (
+              <div className="rounded-xl bg-[#13151b] border border-[#262932] p-6 text-center text-xs text-[#94a3b8]">
+                No detections match the current search or date range.
+              </div>
+            )}
+            {cctvEvents.length > 0 && filteredCctvEvents.length > 0 && (
               <>
                 <div className="rounded-xl bg-[#13151b] border border-[#262932] overflow-hidden">
                   <div className="px-4 py-3 border-b border-[#262932] flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -2264,9 +2379,28 @@ export function ManagerWorkspace({
                                 </button>
                               </div>
                             </div>
-                            <div className="text-[10px] text-[#64748b]">
-                              {(ev.confidence * 100).toFixed(0)}% confidence · {formatDateTime(ev.eventTimestamp)}
-                              {warnings.length > 0 ? ` · ${warnings.join(' ')}` : ''}
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-[#64748b]">
+                              <span>
+                                Arrival{' '}
+                                <span className="font-mono text-[#cbd5e1]">
+                                  {formatExactDetectionTime(getDetectionTimestamp(ev))}
+                                </span>
+                              </span>
+                              <span className="inline-flex items-center gap-1 rounded-full border border-[#e07a5f]/30 bg-[#e07a5f]/10 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-[#f28c6b]">
+                                <Clock3 className="h-2.5 w-2.5" />
+                                Time-lapse {formatElapsedDuration(getDetectionElapsedSeconds(ev, plateNowMs))}
+                              </span>
+                              {ev.bayRef ? <span>Bay {ev.bayRef}</span> : null}
+                              {(() => {
+                                const sessionElapsed = getSessionElapsedSeconds(ev, plateNowMs);
+                                return sessionElapsed !== null ? (
+                                  <span className="font-mono">Session {formatElapsedDuration(sessionElapsed)}</span>
+                                ) : null;
+                              })()}
+                              <span>
+                                {(ev.confidence * 100).toFixed(0)}% confidence
+                                {warnings.length > 0 ? ` · ${warnings.join(' ')}` : ''}
+                              </span>
                             </div>
                             {isEditing && (
                               <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.06] p-2 space-y-1.5">
@@ -2396,10 +2530,23 @@ export function ManagerWorkspace({
                                 </span>
                               </div>
                             </div>
-                            <div className="text-[10px] text-[#64748b]">
-                              {(ev.confidence * 100).toFixed(0)}% confidence · {formatDateTime(ev.eventTimestamp)}
-                              {' · '}
-                              <span className="text-amber-300/90">{warnings.join(' ') || 'Needs review'}</span>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-[#64748b]">
+                              <span>
+                                Arrival{' '}
+                                <span className="font-mono text-[#cbd5e1]">
+                                  {formatExactDetectionTime(getDetectionTimestamp(ev))}
+                                </span>
+                              </span>
+                              <span className="inline-flex items-center gap-1 rounded-full border border-[#e07a5f]/30 bg-[#e07a5f]/10 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-[#f28c6b]">
+                                <Clock3 className="h-2.5 w-2.5" />
+                                Time-lapse {formatElapsedDuration(getDetectionElapsedSeconds(ev, plateNowMs))}
+                              </span>
+                              {ev.bayRef ? <span>Bay {ev.bayRef}</span> : null}
+                              <span>
+                                {(ev.confidence * 100).toFixed(0)}% confidence
+                                {' · '}
+                                <span className="text-amber-300/90">{warnings.join(' ') || 'Needs review'}</span>
+                              </span>
                             </div>
                             {isEditing && (
                               <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.06] p-2 space-y-1.5">
@@ -2465,7 +2612,7 @@ export function ManagerWorkspace({
 
         {/* 7. SETTINGS & PROFILE */}
         {section === 'settings' && <ManagerSettingsPanel />}
-        </div>
+        </StaggerView>
       </main>
     </div>
   );

@@ -13,7 +13,9 @@ integrationRouter.post('/rtsp/anpr', async (req, res) => {
     return res.status(400).json({ error: 'Invalid event payload.' });
   }
 
-  const sourceEventId = `${cameraId}:${plate}:${timestamp?.getTime() || Date.now()}`;
+  const detectedAt = timestamp ? new Date(timestamp) : new Date();
+  const detectedMs = Number.isNaN(detectedAt.getTime()) ? Date.now() : detectedAt.getTime();
+  const sourceEventId = `${cameraId}:${plate}:${detectedMs}`;
 
   try {
     const inserted = await db
@@ -24,7 +26,8 @@ integrationRouter.post('/rtsp/anpr', async (req, res) => {
         locationId,
         sourceEventId,
         eventType: 'plate_read',
-        eventTimestamp: timestamp ? new Date(timestamp) : new Date(),
+        eventTimestamp: detectedAt,
+        detectedAt,
         confidence,
         plateText: plate,
         reviewStatus: 'pending',

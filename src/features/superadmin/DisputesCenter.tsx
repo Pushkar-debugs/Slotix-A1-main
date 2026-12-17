@@ -4,6 +4,7 @@ import { apiRequest } from '../../services/api';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { DEMO_SA_CASES } from '../../lib/demoData';
 import { SaCase } from './types';
+import { StaggerView } from '../../components/StaggerView';
 import {
   CardHeader,
   EmptyBlock,
@@ -88,7 +89,7 @@ export function DisputesCenter({ locationFilter }: DisputesCenterProps) {
   };
 
   return (
-    <div className="space-y-4">
+    <StaggerView className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-xl font-bold tracking-tight text-[#f8fafc]">Reports &amp; Disputes</h1>
@@ -188,7 +189,7 @@ export function DisputesCenter({ locationFilter }: DisputesCenterProps) {
       {active && (
         <ResolutionDrawer item={active} onClose={() => setActive(null)} onUpdated={applyUpdate} />
       )}
-    </div>
+    </StaggerView>
   );
 }
 

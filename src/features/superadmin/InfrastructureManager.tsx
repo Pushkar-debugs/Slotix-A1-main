@@ -19,6 +19,7 @@ import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { DEMO_SA_LOCATIONS } from '../../lib/demoData';
 import { HoldToDelete } from '../../components/HoldToDelete';
 import { SaLocation } from './types';
+import { StaggerView } from '../../components/StaggerView';
 import {
   CardHeader,
   EmptyBlock,
@@ -480,7 +481,7 @@ export function InfrastructureManager({ locationFilter }: InfrastructureManagerP
   };
 
   return (
-    <div className="space-y-4">
+    <StaggerView className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-xl font-bold tracking-tight text-[#f8fafc]">Parking Infrastructure &amp; Locations</h1>
@@ -1155,6 +1156,6 @@ export function InfrastructureManager({ locationFilter }: InfrastructureManagerP
           </div>
         </div>
       )}
-    </div>
+    </StaggerView>
   );
 }

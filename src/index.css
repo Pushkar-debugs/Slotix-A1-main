@@ -2931,3 +2931,78 @@ main table tbody tr {
     background-position: 50% 0, 50% 0;
   }
 }
+
+/* Command palette rows: skip the global hover wash for instant, cheap typing. */
+.slotix-command-row::before {
+  display: none !important;
+}
+
+/* Search motion: shimmer skeleton, voice pulse ring and audio bars. */
+@keyframes slotix-search-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.slotix-search-skeleton {
+  background: linear-gradient(
+    90deg,
+    #13151b 20%,
+    rgba(224, 122, 95, 0.18) 45%,
+    rgba(242, 140, 107, 0.3) 50%,
+    #13151b 80%
+  );
+  background-size: 200% 100%;
+  animation: slotix-search-shimmer 1.25s ease-in-out infinite;
+}
+
+
+@keyframes slotix-voice-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.85);
+    opacity: 0;
+  }
+}
+
+.slotix-voice-ring {
+  animation: slotix-voice-ring 1.35s ease-out infinite;
+}
+
+@keyframes slotix-voice-bar {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.slotix-voice-bar {
+  transform-origin: center;
+  animation: slotix-voice-bar 0.7s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slotix-search-skeleton,
+  .slotix-voice-ring,
+  .slotix-voice-bar {
+    animation: none !important;
+  }
+
+  .slotix-voice-ring {
+    display: none;
+  }
+
+  .slotix-voice-bar {
+    transform: scaleY(0.7);
+  }
+}
+

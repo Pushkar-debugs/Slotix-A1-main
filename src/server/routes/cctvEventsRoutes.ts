@@ -1,9 +1,9 @@
 import { Router } from 'express';
-import { eq, desc, and, inArray, like, gte, lte, sql } from 'drizzle-orm';
+import { eq, desc, and, or, inArray, like, ilike, gte, lte, sql } from 'drizzle-orm';
 import { existsSync } from 'node:fs';
 import { join, basename, resolve } from 'node:path';
 import { db } from '../../db/index.ts';
-import { cctvEvents, cameras, parkingLocations } from '../../db/schema.ts';
+import { cctvEvents, cameras, parkingLocations, parkingSessions, parkingSlots } from '../../db/schema.ts';
 import { type AuthRequest, requireAuth, requireRole } from '../../middleware/auth.ts';
 import { mapDatabaseError } from '../dbErrors.ts';
 import { getCameraDirection, resolveEventTypeForDirection } from '../anpr/direction.ts';
@@ -42,17 +42,44 @@ cctvEventsRouter.get('/', async (req: AuthRequest, res) => {
     const eventType = String(req.query.eventType || '').trim();
     const reviewStatus = String(req.query.reviewStatus || '').trim();
     const plate = String(req.query.plate || '').trim().toUpperCase();
-    const since = req.query.since ? new Date(String(req.query.since)) : null;
-    const until = req.query.until ? new Date(String(req.query.until)) : null;
+    const q = String(req.query.q ?? req.query.search ?? '').trim();
+    const sinceRaw = req.query.from ?? req.query.since;
+    const untilRaw = req.query.to ?? req.query.until;
+    const since = sinceRaw ? new Date(String(sinceRaw)) : null;
+    const until = untilRaw ? new Date(String(untilRaw)) : null;
 
     const filters = [inArray(cctvEvents.locationId, locationIds)];
     if (requestedLocation) filters.push(eq(cctvEvents.locationId, requestedLocation));
-    if (cameraFilter) filters.push(eq(cctvEvents.sourceCameraId, String(cameraFilter)));
+    if (cameraFilter) {
+      const cameraMatch = or(
+        eq(cctvEvents.sourceCameraId, String(cameraFilter)),
+        eq(cameras.id, cameraFilter)
+      );
+      if (cameraMatch) filters.push(cameraMatch);
+    }
     if (eventType) filters.push(eq(cctvEvents.eventType, eventType));
     if (reviewStatus) filters.push(eq(cctvEvents.reviewStatus, reviewStatus));
     if (plate) filters.push(like(cctvEvents.plateText, `%${plate}%`));
-    if (since && !Number.isNaN(since.getTime())) filters.push(gte(cctvEvents.eventTimestamp, since));
-    if (until && !Number.isNaN(until.getTime())) filters.push(lte(cctvEvents.eventTimestamp, until));
+    if (q) {
+      const pattern = `%${q}%`;
+      const searchMatch = or(
+        ilike(cctvEvents.plateText, pattern),
+        ilike(cameras.name, pattern),
+        ilike(parkingLocations.name, pattern),
+        ilike(parkingLocations.code, pattern),
+        ilike(cctvEvents.sourceCameraId, pattern),
+        ilike(cctvEvents.matchedBookingRef, pattern),
+        ilike(cctvEvents.bayRef, pattern)
+      );
+      if (searchMatch) filters.push(searchMatch);
+    }
+    // Filter on the effective detection time (detected_at with legacy fallback).
+    if (since && !Number.isNaN(since.getTime())) {
+      filters.push(sql`coalesce(${cctvEvents.detectedAt}, ${cctvEvents.eventTimestamp}) >= ${since}`);
+    }
+    if (until && !Number.isNaN(until.getTime())) {
+      filters.push(sql`coalesce(${cctvEvents.detectedAt}, ${cctvEvents.eventTimestamp}) <= ${until}`);
+    }
 
     const where = and(...filters);
 
@@ -65,6 +92,7 @@ cctvEventsRouter.get('/', async (req: AuthRequest, res) => {
         sourceEventId: cctvEvents.sourceEventId,
         eventType: cctvEvents.eventType,
         eventTimestamp: cctvEvents.eventTimestamp,
+        detectedAt: cctvEvents.detectedAt,
         confidence: cctvEvents.confidence,
         plateText: cctvEvents.plateText,
         matchedBookingRef: cctvEvents.matchedBookingRef,
@@ -75,11 +103,15 @@ cctvEventsRouter.get('/', async (req: AuthRequest, res) => {
         plateImageRef: cctvEvents.plateImageRef,
         matchStatus: cctvEvents.matchStatus,
         sessionId: cctvEvents.sessionId,
+        bayRef: cctvEvents.bayRef,
+        sessionEntryTime: parkingSessions.entryTime,
+        sessionSlotCode: parkingSlots.slotCode,
         createdAt: cctvEvents.createdAt,
         locationName: parkingLocations.name,
         locationCode: parkingLocations.code,
         cameraName: cameras.name,
         cameraDirection: cameras.direction,
+        numericCameraId: cameras.id,
       })
       .from(cctvEvents)
       .innerJoin(parkingLocations, eq(cctvEvents.locationId, parkingLocations.id))
@@ -87,6 +119,8 @@ cctvEventsRouter.get('/', async (req: AuthRequest, res) => {
         cameras,
         sql`${cameras.id}::text = ${cctvEvents.sourceCameraId} OR ${cameras.sourceCameraId} = ${cctvEvents.sourceCameraId}`
       )
+      .leftJoin(parkingSessions, eq(cctvEvents.sessionId, parkingSessions.id))
+      .leftJoin(parkingSlots, eq(parkingSessions.slotId, parkingSlots.id))
       .where(where)
       .orderBy(desc(cctvEvents.eventTimestamp))
       .limit(limit + 1)
@@ -100,21 +134,51 @@ cctvEventsRouter.get('/', async (req: AuthRequest, res) => {
       .from(cctvEvents)
       .where(where);
 
+    const nowMs = Date.now();
+    const windowStartMs = since && !Number.isNaN(since.getTime()) ? since.getTime() : null;
     res.json({
-      events: events.map((event) => ({
-        ...event,
-        cameraName: event.cameraName || `Camera ${event.sourceCameraId}`,
-        direction: event.cameraDirection || 'both',
-        confidenceLabel: `${Math.round((event.confidence ?? 0) * 100)}%`,
-        engine:
-          event.sourceSystem === 'fast-alpr'
-            ? 'fast-alpr'
-            : event.sourceSystem === 'rtsp-anpr'
-              ? 'local'
-              : event.sourceSystem,
-        requiresReview:
-          event.reviewStatus === 'pending' || (event.confidence ?? 0) < 0.85,
-      })),
+      events: events.map((event) => {
+        const { sessionEntryTime, sessionSlotCode, numericCameraId, ...rest } = event;
+        const detectedDate = event.detectedAt ?? event.eventTimestamp;
+        const detectedMs = new Date(detectedDate).getTime();
+        const eventMs = new Date(event.eventTimestamp).getTime();
+        const entryMs = sessionEntryTime ? new Date(sessionEntryTime).getTime() : null;
+        const elapsedSeconds = Number.isFinite(detectedMs)
+          ? Math.max(0, Math.floor((nowMs - detectedMs) / 1000))
+          : 0;
+        const sessionElapsedSeconds =
+          entryMs !== null && Number.isFinite(entryMs) && Number.isFinite(eventMs)
+            ? Math.max(0, Math.floor(((event.eventType === 'vehicle_exit' ? eventMs : nowMs) - entryMs) / 1000))
+            : null;
+        const windowOffsetSeconds =
+          windowStartMs !== null && Number.isFinite(detectedMs)
+            ? Math.max(0, Math.floor((detectedMs - windowStartMs) / 1000))
+            : null;
+        return {
+          ...rest,
+          eventTimestamp: new Date(event.eventTimestamp).toISOString(),
+          detectedAt: new Date(detectedDate).toISOString(),
+          capturedAt: new Date(detectedDate).toISOString(),
+          bayRef: event.bayRef || sessionSlotCode || '',
+          sessionStartedAt:
+            sessionEntryTime && Number.isFinite(entryMs) ? new Date(sessionEntryTime).toISOString() : null,
+          elapsedSeconds,
+          sessionElapsedSeconds,
+          windowOffsetSeconds,
+          cameraId: numericCameraId ?? (Number.isInteger(Number(event.sourceCameraId)) ? Number(event.sourceCameraId) : null),
+          cameraName: event.cameraName || `Camera ${event.sourceCameraId}`,
+          direction: event.cameraDirection || 'both',
+          confidenceLabel: `${Math.round((event.confidence ?? 0) * 100)}%`,
+          engine:
+            event.sourceSystem === 'fast-alpr'
+              ? 'fast-alpr'
+              : event.sourceSystem === 'rtsp-anpr'
+                ? 'local'
+                : event.sourceSystem,
+          requiresReview:
+            event.reviewStatus === 'pending' || (event.confidence ?? 0) < 0.85,
+        };
+      }),
       hasMore,
       total: totalRows[0]?.count ?? events.length,
     });
@@ -141,6 +205,7 @@ cctvEventsRouter.get('/latest', async (req: AuthRequest, res) => {
         sourceEventId: cctvEvents.sourceEventId,
         eventType: cctvEvents.eventType,
         eventTimestamp: cctvEvents.eventTimestamp,
+        detectedAt: cctvEvents.detectedAt,
         confidence: cctvEvents.confidence,
         plateText: cctvEvents.plateText,
         matchStatus: cctvEvents.matchStatus,
@@ -156,9 +221,16 @@ cctvEventsRouter.get('/latest', async (req: AuthRequest, res) => {
       .orderBy(cctvEvents.eventTimestamp)
       .limit(30);
 
+    const nowMs = Date.now();
     res.json({
-      events: rows.map((row) => ({
+      events: rows.map((row) => {
+        const detected = row.detectedAt ?? row.eventTimestamp;
+        return {
         ...row,
+        eventTimestamp: new Date(row.eventTimestamp).toISOString(),
+        detectedAt: new Date(detected).toISOString(),
+        capturedAt: new Date(detected).toISOString(),
+        elapsedSeconds: Math.max(0, Math.floor((nowMs - new Date(detected).getTime()) / 1000)),
         cameraName: `Camera ${row.sourceCameraId}`,
         direction: 'both',
         confidenceLabel: `${Math.round((row.confidence ?? 0) * 100)}%`,
@@ -170,7 +242,8 @@ cctvEventsRouter.get('/latest', async (req: AuthRequest, res) => {
               : row.sourceSystem,
         requiresReview:
           row.reviewStatus === 'pending' || (row.confidence ?? 0) < 0.85,
-      })),
+        };
+      }),
       total: rows.length,
     });
   } catch (error) {
@@ -421,7 +494,8 @@ cctvEventsRouter.post('/', async (req: AuthRequest, res) => {
     }
 
     const direction = (camera.direction as 'entry' | 'exit' | 'both') || getCameraDirection(camera);
-    const eventTimestamp = timestamp ? new Date(timestamp) : new Date();
+    const rawTimestamp = req.body.detectedAt ?? req.body.capturedAt ?? req.body.entryAt ?? timestamp;
+    const eventTimestamp = rawTimestamp ? new Date(rawTimestamp) : new Date();
     const sourceEventId = `${camera.id}:${validation.normalized}:${eventTimestamp.getTime()}`;
 
     const inserted = await db
@@ -433,6 +507,7 @@ cctvEventsRouter.post('/', async (req: AuthRequest, res) => {
         sourceEventId,
         eventType: validation.valid ? 'plate_read' : 'mismatch_alert',
         eventTimestamp,
+        detectedAt: eventTimestamp,
         confidence,
         plateText: validation.normalized,
         reviewStatus: validation.valid && confidence >= 0.85 ? 'confirmed' : 'pending',

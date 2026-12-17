@@ -49,6 +49,7 @@ import { PlateBadge } from '../../components/PlateBadge';
 import { AnprActivityPanel } from '../manager/AnprActivityPanel';
 import { RoiPlateStrip } from '../manager/RoiPlateStrip';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
+import { StaggerView } from '../../components/StaggerView';
 import {
   formatCurrency,
   formatCurrencyCompact,
@@ -212,7 +213,7 @@ export function ManagerDashboardPanels({
     .sort((a, b) => b.utilizationPercent - a.utilizationPercent);
 
   return (
-    <div className="space-y-5 sm:space-y-6">
+    <StaggerView className="space-y-5 sm:space-y-6">
       {/* Hero command card + 2x2 KPI grid */}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)] lg:items-stretch">
         <section className="slotix-hero slotix-hero-luminous relative flex flex-col justify-center overflow-hidden p-5 sm:p-6 lg:p-7">
@@ -730,6 +731,6 @@ export function ManagerDashboardPanels({
       <RoiPlateStrip detections={roiDetections} />
 
       <AnprActivityPanel onOpenSection={() => onSelectSection('cctv')} />
-    </div>
+    </StaggerView>
   );
 }

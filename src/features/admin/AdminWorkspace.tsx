@@ -47,6 +47,7 @@ import { ReportsAnalyticsView } from '../reports/ReportsAnalyticsView';
 import { AvatarEditor } from '../../components/ProfileAvatar';
 import { UpiSettingsForm } from '../../components/UpiSettingsForm';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
+import { StaggerView } from '../../components/StaggerView';
 import {
   DEMO_ADMIN_ASSIGNMENTS,
   DEMO_ADMIN_DASHBOARD,
@@ -485,6 +486,7 @@ export function AdminWorkspace({
     <div key={section} className="flex-1 flex flex-col min-h-[calc(100vh-57px)] bg-transparent slotix-page-in">
       {/* Main Content (Spacious full-width workspace — navigation consolidated in primary AppShell sidebar) */}
       <main className="flex-1 w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        <StaggerView key={section} className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2.5">
@@ -1270,8 +1272,8 @@ export function AdminWorkspace({
             </div>
           </div>
         )}
+        </StaggerView>
       </main>
-
     </div>
   );
 }
