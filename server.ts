@@ -37,47 +37,50 @@ export async function createSlotixApp() {
   // 1. Validate persistent server secrets at startup (redacted log output only)
   validateStartupSecrets();
 
-  // 2. Verify PostgreSQL connectivity and Phase 7 additive schema alignment (non-destructive)
-  const schemaReport = await verifyAndSyncDatabaseSchema();
-  if (!schemaReport.databaseConfigured) {
-    console.warn(`[Slotix DB] ${schemaReport.error}`);
-  } else if (!schemaReport.databaseConnected) {
-    console.error(`[Slotix DB] PostgreSQL connection check failed: ${schemaReport.error}`);
-    if (process.env.REQUIRE_DB_ON_STARTUP === 'true') {
-      throw new Error(`Strict startup blocked: database unreachable (${schemaReport.error}).`);
+  // 2-3. Skip startup DDL checks on Vercel serverless cold starts so API routes mount immediately
+  if (!isServerlessRuntime()) {
+    // 2. Verify PostgreSQL connectivity and Phase 7 additive schema alignment (non-destructive)
+    const schemaReport = await verifyAndSyncDatabaseSchema();
+    if (!schemaReport.databaseConfigured) {
+      console.warn(`[Slotix DB] ${schemaReport.error}`);
+    } else if (!schemaReport.databaseConnected) {
+      console.error(`[Slotix DB] PostgreSQL connection check failed: ${schemaReport.error}`);
+      if (process.env.REQUIRE_DB_ON_STARTUP === 'true') {
+        throw new Error(`Strict startup blocked: database unreachable (${schemaReport.error}).`);
+      }
+    } else {
+      console.log('[Slotix DB] PostgreSQL connection verified via Drizzle ORM:', {
+        configSource: schemaReport.databaseConfigSource,
+        schemaReady: schemaReport.schemaReady,
+        appliedAdditiveUpgrade: schemaReport.appliedAdditiveUpgrade,
+        appliedCameraMappingUpgrade: schemaReport.appliedCameraMappingUpgrade,
+        missingCoreTables: schemaReport.missingCoreTables,
+        missingPhase7Tables: schemaReport.missingPhase7Tables,
+        missingPaymentColumns: schemaReport.missingPaymentColumns,
+        missingCameraMappingColumns: schemaReport.missingCameraMappingColumns,
+        uuidPrimaryKeys: schemaReport.uuidPrimaryKeys,
+      });
+      if (schemaReport.uuidPrimaryKeys.length > 0) {
+        console.warn(
+          `[Slotix DB] UUID primary keys detected on: ${schemaReport.uuidPrimaryKeys.join(', ')}. ` +
+            'The Drizzle schema expects integer SERIAL ids, so these tables are incompatible until aligned. No schema was changed automatically.'
+        );
+      }
+      if (!schemaReport.schemaReady && schemaReport.missingCoreTables.length > 0) {
+        console.warn(
+          `[Slotix DB] Missing core tables: ${schemaReport.missingCoreTables.join(', ')}. ` +
+            'Run database/migrations/001_cloud_sql_core_schema.sql and 002_phase7_security_and_payments.sql (or drizzle-kit push).'
+        );
+      }
     }
-  } else {
-    console.log('[Slotix DB] PostgreSQL connection verified via Drizzle ORM:', {
-      configSource: schemaReport.databaseConfigSource,
-      schemaReady: schemaReport.schemaReady,
-      appliedAdditiveUpgrade: schemaReport.appliedAdditiveUpgrade,
-      appliedCameraMappingUpgrade: schemaReport.appliedCameraMappingUpgrade,
-      missingCoreTables: schemaReport.missingCoreTables,
-      missingPhase7Tables: schemaReport.missingPhase7Tables,
-      missingPaymentColumns: schemaReport.missingPaymentColumns,
-      missingCameraMappingColumns: schemaReport.missingCameraMappingColumns,
-      uuidPrimaryKeys: schemaReport.uuidPrimaryKeys,
-    });
-    if (schemaReport.uuidPrimaryKeys.length > 0) {
-      console.warn(
-        `[Slotix DB] UUID primary keys detected on: ${schemaReport.uuidPrimaryKeys.join(', ')}. ` +
-          'The Drizzle schema expects integer SERIAL ids, so these tables are incompatible until aligned. No schema was changed automatically.'
-      );
-    }
-    if (!schemaReport.schemaReady && schemaReport.missingCoreTables.length > 0) {
-      console.warn(
-        `[Slotix DB] Missing core tables: ${schemaReport.missingCoreTables.join(', ')}. ` +
-          'Run database/migrations/001_cloud_sql_core_schema.sql and 002_phase7_security_and_payments.sql (or drizzle-kit push).'
-      );
-    }
-  }
 
-  // 3. Apply the additive Phase 12 operational schema (idempotent, never destructive)
-  const featureSchema = await ensureFeatureSchema();
-  if (featureSchema.configured && !featureSchema.applied) {
-    console.warn('[Slotix DB] Phase 12 operational schema is incomplete:', featureSchema.error);
-  } else if (featureSchema.applied) {
-    console.log('[Slotix DB] Phase 12 operational schema verified (categories, hours, extensions, feedback, disputes, notifications, backups).');
+    // 3. Apply the additive Phase 12 operational schema (idempotent, never destructive)
+    const featureSchema = await ensureFeatureSchema();
+    if (featureSchema.configured && !featureSchema.applied) {
+      console.warn('[Slotix DB] Phase 12 operational schema is incomplete:', featureSchema.error);
+    } else if (featureSchema.applied) {
+      console.log('[Slotix DB] Phase 12 operational schema verified (categories, hours, extensions, feedback, disputes, notifications, backups).');
+    }
   }
 
   const app = express();
