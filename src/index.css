@@ -1,0 +1,2559 @@
+@import "tailwindcss";
+
+@theme {
+  /* Typography */
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Slotix AI Futuristic Dark Palette */
+  --color-slotix-bg: #090a0d;
+  --color-slotix-sidebar: #13151b;
+  --color-slotix-card: #13151b;
+  --color-slotix-surface: #1a1e28;
+  --color-slotix-accent: #e07a5f;
+  --color-slotix-accent-muted: #f28c6b;
+  --color-slotix-text: #f8fafc;
+  --color-slotix-text-muted: #94a3b8;
+  --color-slotix-border: #262932;
+}
+
+:root {
+  color-scheme: dark;
+  --slotix-bg: #090a0d;
+  --slotix-sidebar: #13151b;
+  --slotix-card: #13151b;
+  --slotix-surface: #1a1e28;
+  --slotix-accent: #e07a5f;
+  --slotix-accent-hover: #f28c6b;
+  --slotix-text: #f8fafc;
+  --slotix-text-secondary: #94a3b8;
+  --slotix-border: #262932;
+  --slotix-ease: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Slotix AI — Basalt / Brushed Titanium / Warm Copper-Terracotta */
+  --bg-canvas: #090a0d;
+  --bg-surface: #13151b;
+  --bg-elevated: #1a1e28;
+  --bg-input: #1a1e28;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --accent-copper: #e07a5f;
+  --accent-copper-hover: #f28c6b;
+  --status-live: #10b981;
+  --status-alert: #f59e0b;
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--slotix-bg);
+    color: var(--slotix-text);
+    letter-spacing: 0.005em;
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+    letter-spacing: -0.015em;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  ::selection {
+    background: rgba(224, 122, 95, 0.28);
+    color: var(--slotix-text);
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--slotix-accent);
+    outline-offset: 2px;
+  }
+
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    box-shadow: 0 0 0 1px rgba(224, 122, 95, 0.3), 0 0 26px -12px rgba(224, 122, 95, 0.85);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.slotix-transition {
+  transition-property: background-color, border-color, color, transform, opacity, box-shadow;
+  transition-duration: 180ms;
+  transition-timing-function: var(--slotix-ease);
+}
+
+.slotix-press:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.slotix-card-hover {
+  transition-property: transform, border-color, background-color, box-shadow;
+  transition-duration: 180ms;
+  transition-timing-function: var(--slotix-ease);
+}
+
+.slotix-card-hover:hover {
+  transform: translateY(-1px);
+  border-color: rgba(224, 122, 95, 0.42);
+}
+
+.slotix-glow-ring {
+  box-shadow: 0 0 0 1px rgba(224, 122, 95, 0.38), 0 8px 24px -8px rgba(224, 122, 95, 0.28);
+}
+
+/* Shimmer Skeleton Loader */
+@keyframes slotix-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.slotix-skeleton {
+  background: linear-gradient(
+    90deg,
+    #1a1e28 25%,
+    #2a2e38 50%,
+    #1a1e28 75%
+  );
+  background-size: 200% 100%;
+  animation: slotix-shimmer 1.6s ease-in-out infinite;
+}
+
+/* Safe-area padding helper for notched mobile devices */
+.slotix-safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Custom sleek dark scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #090a0d;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1a1e28;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3a3f4b;
+}
+
+/* Style Google Places Autocomplete Web Component for Slotix dark mode */
+gmp-place-autocomplete {
+  color-scheme: dark;
+  width: 100%;
+  background-color: #13151b;
+  border: 1px solid #262932;
+  border-radius: 0.75rem;
+}
+
+/* ==========================================================================
+   Slotix motion + atmosphere layer
+   Ambient aurora, gradient hairlines, interactive lift and entrance motion.
+   Everything here respects prefers-reduced-motion at the bottom of the file.
+   ========================================================================== */
+
+:root {
+  --slotix-accent-soft: #f28c6b;
+  --slotix-accent-cyan: #f28c6b;
+  --slotix-violet: #f28c6b;
+  --slotix-hairline: rgba(255, 255, 255, 0.06);
+}
+
+@property --slotix-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes slotix-drift {
+  0% {
+    transform: translate3d(-2%, -1%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(2%, 1.5%, 0) scale(1.06);
+  }
+  100% {
+    transform: translate3d(-1%, 2%, 0) scale(1.02);
+  }
+}
+
+@keyframes slotix-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Reduced-motion counterpart: opacity only, no movement. */
+@keyframes slotix-fade-only {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes slotix-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes slotix-tab-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes slotix-shine {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(240%) skewX(-18deg);
+  }
+}
+
+@keyframes slotix-border-spin {
+  to {
+    --slotix-angle: 360deg;
+  }
+}
+
+@keyframes slotix-pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(224, 122, 95, 0.5);
+  }
+  70% {
+    box-shadow: 0 0 0 7px rgba(224, 122, 95, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(224, 122, 95, 0);
+  }
+}
+
+@keyframes slotix-breathe {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Soft ambient wash behind the workspace. Sits under the content column and
+   drifts slowly so the dark theme never looks flat or static. */
+.slotix-aurora {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.slotix-aurora::before,
+.slotix-aurora::after {
+  content: '';
+  position: absolute;
+  width: 70vw;
+  height: 70vw;
+  border-radius: 50%;
+  filter: blur(90px);
+  opacity: 0.5;
+  will-change: transform;
+}
+
+.slotix-aurora::before {
+  top: -34vw;
+  left: -12vw;
+  background: radial-gradient(circle, rgba(224, 122, 95, 0.16), transparent 62%);
+  animation: slotix-drift 26s ease-in-out infinite alternate;
+}
+
+.slotix-aurora::after {
+  right: -18vw;
+  bottom: -38vw;
+  background: radial-gradient(circle, rgba(242, 140, 107, 0.1), transparent 60%);
+  animation: slotix-drift 34s ease-in-out infinite alternate-reverse;
+}
+
+/* Sidebar rail: one flat Obsidian surface with a specular top edge. */
+.slotix-sidebar {
+  background-color: #13151b;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* Frosted surface used by headers and floating controls. */
+.slotix-glass {
+  background: linear-gradient(180deg, rgba(19, 21, 27, 0.94), rgba(19, 21, 27, 0.78));
+  backdrop-filter: blur(18px) saturate(120%);
+  -webkit-backdrop-filter: blur(18px) saturate(120%);
+}
+
+/* Hairline that fades to nothing at both ends. */
+.slotix-hairline {
+  position: relative;
+}
+
+.slotix-hairline::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  bottom: -1px;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(224, 122, 95, 0.28),
+    rgba(242, 140, 107, 0.12),
+    transparent
+  );
+  pointer-events: none;
+}
+
+/* Content entrance used by the workspace pages. */
+.slotix-page-in {
+  animation: slotix-page-in 180ms var(--slotix-ease) both;
+  will-change: opacity, transform;
+}
+
+.slotix-tab-in {
+  animation: slotix-tab-in 180ms var(--slotix-ease) both;
+  will-change: opacity, transform;
+}
+
+/* Sequential reveal for stacked children (auth modal, empty states). */
+.slotix-stagger > * {
+  animation: slotix-fade-up 440ms var(--slotix-ease) both;
+}
+
+.slotix-stagger > *:nth-child(1) { animation-delay: 20ms; }
+.slotix-stagger > *:nth-child(2) { animation-delay: 60ms; }
+.slotix-stagger > *:nth-child(3) { animation-delay: 100ms; }
+.slotix-stagger > *:nth-child(4) { animation-delay: 140ms; }
+.slotix-stagger > *:nth-child(5) { animation-delay: 180ms; }
+.slotix-stagger > *:nth-child(6) { animation-delay: 220ms; }
+.slotix-stagger > *:nth-child(7) { animation-delay: 260ms; }
+.slotix-stagger > *:nth-child(8) { animation-delay: 300ms; }
+
+/* Layered panel surface: a soft top highlight keeps large dark cards from
+   reading as flat rectangles. */
+.slotix-panel {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent 42%),
+    var(--bg-surface) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 20px 46px -34px rgba(0, 0, 0, 0.95),
+    0 0 0 1px rgba(224, 122, 95, 0.05);
+  border-color: rgba(224, 122, 95, 0.22);
+  transition:
+    border-color 220ms var(--slotix-ease),
+    box-shadow 220ms var(--slotix-ease),
+    transform 220ms var(--slotix-ease);
+}
+
+.slotix-panel:hover {
+  border-color: rgba(224, 122, 95, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 24px 52px -34px rgba(0, 0, 0, 0.95),
+    0 0 0 1px rgba(224, 122, 95, 0.1),
+    0 12px 32px -22px rgba(224, 122, 95, 0.28);
+}
+
+/* Spotlit top edge for the app header. */
+.slotix-spotlight::before {
+  content: '';
+  position: absolute;
+  inset: -60% -12% auto -12%;
+  height: 220%;
+  background:
+    radial-gradient(55% 100% at 26% 0%, rgba(224, 122, 95, 0.12), transparent 70%),
+    radial-gradient(48% 100% at 78% 0%, rgba(242, 140, 107, 0.09), transparent 72%),
+    radial-gradient(40% 100% at 55% 0%, rgba(242, 140, 107, 0.06), transparent 75%);
+  animation: slotix-breathe 10s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* Scroll-linked reveal where supported (Chrome 115+). Elements stay fully
+   visible elsewhere because the rule only applies inside @supports. */
+@supports (animation-timeline: view()) {
+  .slotix-reveal {
+    animation: slotix-fade-up linear both;
+    animation-timeline: view();
+    animation-range: entry 4% entry 38%;
+  }
+}
+
+/* Interaction polish: lift on hover, settle on press. */
+.slotix-lift {
+  transition:
+    transform 220ms var(--slotix-ease),
+    border-color 220ms var(--slotix-ease),
+    box-shadow 220ms var(--slotix-ease),
+    background-color 220ms var(--slotix-ease);
+}
+
+.slotix-lift:hover {
+  transform: translateY(-2px);
+  border-color: rgba(224, 122, 95, 0.34);
+  box-shadow:
+    0 18px 40px -26px rgba(0, 0, 0, 0.9),
+    0 0 0 1px rgba(224, 122, 95, 0.08);
+}
+
+.slotix-lift:active {
+  transform: translateY(0);
+}
+
+/* Sheen that sweeps across a primary button on hover. */
+.slotix-shine {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.slotix-shine::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(
+    100deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.42) 50%,
+    transparent 80%
+  );
+  transform: translateX(-140%) skewX(-18deg);
+  opacity: 0;
+}
+
+.slotix-shine:hover:not(:disabled)::after {
+  opacity: 1;
+  animation: slotix-shine 700ms var(--slotix-ease);
+}
+
+/* Animated conic border for the auth card. */
+.slotix-auth-card {
+  position: relative;
+}
+
+.slotix-auth-card::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: 1.05rem;
+  padding: 1px;
+  background: conic-gradient(
+    from var(--slotix-angle),
+    rgba(224, 122, 95, 0.7),
+    rgba(242, 140, 107, 0.18),
+    rgba(242, 140, 107, 0.38),
+    rgba(224, 122, 95, 0.7)
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: slotix-border-spin 9s linear infinite;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Logo glow ring on the brand mark. */
+.slotix-logo-glow {
+  position: relative;
+  display: inline-flex;
+  border-radius: 0.85rem;
+  box-shadow: 0 0 0 1px rgba(224, 122, 95, 0.22), 0 8px 26px -12px rgba(224, 122, 95, 0.55);
+  transition: box-shadow 260ms var(--slotix-ease), transform 260ms var(--slotix-ease);
+}
+
+.slotix-logo-glow:hover {
+  transform: translateY(-1px) scale(1.02);
+  box-shadow: 0 0 0 1px rgba(224, 122, 95, 0.42), 0 12px 32px -12px rgba(224, 122, 95, 0.7);
+}
+
+/* Live status dot with a slow pulse. */
+.slotix-live-dot {
+  animation: slotix-pulse-ring 2.4s ease-out infinite;
+}
+
+/* Text gradient used for hero numbers and brand names. */
+.slotix-text-gradient {
+  background: linear-gradient(96deg, #e07a5f, #f28c6b 45%, #f28c6b);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Inputs get a soft focus halo instead of a flat ring. */
+.slotix-field:focus-within {
+  box-shadow: 0 0 0 1px rgba(224, 122, 95, 0.55), 0 0 24px -10px rgba(224, 122, 95, 0.65);
+  border-color: rgba(224, 122, 95, 0.55);
+}
+
+/* Sidebar active item accent rail. */
+.slotix-nav-rail::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 20%;
+  bottom: 20%;
+  width: 2px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #e07a5f, #f28c6b);
+  box-shadow: 0 0 12px rgba(224, 122, 95, 0.7);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Continuous, large-area motion is removed; gentle fades and colour changes
+     are kept so the interface still feels alive without moving the page. */
+  .slotix-aurora::before,
+  .slotix-aurora::after,
+  .slotix-auth-card::before {
+    animation: none !important;
+  }
+
+  .slotix-page-in,
+  .slotix-tab-in,
+  .slotix-stagger > * {
+    animation-name: slotix-fade-only !important;
+  }
+
+  .slotix-lift:hover {
+    transform: none !important;
+    border-color: rgba(224, 122, 95, 0.34);
+    box-shadow: 0 0 0 1px rgba(224, 122, 95, 0.12);
+  }
+
+  .slotix-shine:hover:not(:disabled)::after {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+}
+
+/* ==========================================================================
+   Premium dashboard layer
+   Glass KPI tiles, hero banners, meters, chips and chart framing. All motion
+   here is decorative and is switched off by the reduced-motion block below.
+   ========================================================================== */
+
+.slotix-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 1.25rem;
+  border: 1px solid rgba(224, 122, 95, 0.16);
+  background:
+    radial-gradient(120% 150% at 6% 0%, rgba(224, 122, 95, 0.14), transparent 58%),
+    radial-gradient(90% 120% at 92% 6%, rgba(242, 140, 107, 0.1), transparent 60%),
+    linear-gradient(150deg, #13151b 0%, #0e1215 52%, #0a0d0f 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 28px 64px -46px rgba(0, 0, 0, 0.95);
+}
+
+.slotix-hero::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.026) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.026) 1px, transparent 1px);
+  background-size: 44px 44px;
+  -webkit-mask-image: radial-gradient(120% 100% at 28% 0%, #000 30%, transparent 76%);
+  mask-image: radial-gradient(120% 100% at 28% 0%, #000 30%, transparent 76%);
+  pointer-events: none;
+}
+
+.slotix-hero::after {
+  content: '';
+  position: absolute;
+  width: 380px;
+  height: 380px;
+  right: -140px;
+  top: -180px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(224, 122, 95, 0.2), transparent 62%);
+  animation: slotix-breathe 9s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.slotix-kpi {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(160deg, rgba(26, 30, 40, 0.96) 0%, rgba(19, 21, 27, 0.98) 100%) !important;
+  border-color: rgba(255, 255, 255, 0.065) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 22px 46px -36px rgba(0, 0, 0, 0.95);
+}
+
+.slotix-kpi::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: linear-gradient(90deg, var(--kpi-accent, #e07a5f), transparent 76%);
+  opacity: 0.9;
+}
+
+.slotix-kpi::after {
+  content: '';
+  position: absolute;
+  right: -34px;
+  bottom: -44px;
+  width: 124px;
+  height: 124px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--kpi-glow, rgba(224, 122, 95, 0.16)), transparent 68%);
+  pointer-events: none;
+}
+
+.slotix-kpi-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: 0.72rem;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: color-mix(in srgb, var(--kpi-accent, #e07a5f) 15%, transparent);
+  color: var(--kpi-accent, #e07a5f);
+}
+
+.slotix-meter {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.065);
+  overflow: hidden;
+}
+
+.slotix-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #e07a5f, #f28c6b);
+  box-shadow: 0 0 14px rgba(224, 122, 95, 0.45);
+  transition: width 700ms var(--slotix-ease);
+}
+
+.slotix-meter > span[data-tone='emerald'] {
+  background: linear-gradient(90deg, #e07a5f, #f28c6b);
+  box-shadow: 0 0 14px rgba(224, 122, 95, 0.4);
+}
+
+.slotix-meter > span[data-tone='amber'] {
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.4);
+}
+
+.slotix-meter > span[data-tone='rose'] {
+  background: linear-gradient(90deg, #f43f5e, #fb7185);
+  box-shadow: 0 0 14px rgba(244, 63, 94, 0.4);
+}
+
+.slotix-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  padding: 0.16rem 0.5rem;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #a7aeb0;
+  white-space: nowrap;
+}
+
+.slotix-chip[data-tone='accent'] {
+  border-color: rgba(224, 122, 95, 0.32);
+  background: rgba(224, 122, 95, 0.1);
+  color: #f28c6b;
+}
+
+.slotix-chip[data-tone='emerald'] {
+  border-color: rgba(224, 122, 95, 0.32);
+  background: rgba(224, 122, 95, 0.1);
+  color: #f28c6b;
+}
+
+.slotix-chip[data-tone='amber'] {
+  border-color: rgba(245, 158, 11, 0.34);
+  background: rgba(245, 158, 11, 0.12);
+  color: #fcd34d;
+}
+
+.slotix-chip[data-tone='rose'] {
+  border-color: rgba(244, 63, 94, 0.34);
+  background: rgba(244, 63, 94, 0.12);
+  color: #fda4af;
+}
+
+.slotix-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  border-radius: 999px;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.12);
+  color: #6ee7b7;
+  padding: 0.16rem 0.55rem;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.slotix-live-pill::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34d399;
+  animation: slotix-pulse-ring 2.4s ease-out infinite;
+}
+
+.slotix-quick {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  border-radius: 0.9rem;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: linear-gradient(160deg, rgba(26, 30, 40, 0.92), rgba(19, 21, 27, 0.96));
+  padding: 0.8rem;
+  text-align: left;
+  transition:
+    transform 200ms var(--slotix-ease),
+    border-color 200ms var(--slotix-ease),
+    box-shadow 200ms var(--slotix-ease);
+}
+
+.slotix-quick:hover {
+  transform: translateY(-2px);
+  border-color: rgba(224, 122, 95, 0.35);
+  box-shadow:
+    0 18px 36px -26px rgba(0, 0, 0, 0.9),
+    0 0 0 1px rgba(224, 122, 95, 0.08);
+}
+
+.slotix-quick:active {
+  transform: translateY(0) scale(0.99);
+}
+
+.slotix-chart-frame {
+  border-radius: 0.9rem;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  background: linear-gradient(180deg, rgba(12, 15, 17, 0.65), rgba(9, 11, 13, 0.35));
+  padding: 0.4rem 0.15rem 0;
+}
+
+.slotix-recharts-tip {
+  border-radius: 0.7rem;
+  border: 1px solid #262932;
+  background: rgba(19, 21, 27, 0.97);
+  padding: 0.45rem 0.6rem;
+  font-size: 11px;
+  color: #f8fafc;
+  box-shadow: 0 18px 40px -30px #000;
+}
+
+.slotix-stat-value {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slotix-hero::after,
+  .slotix-live-pill::before {
+    animation: none !important;
+  }
+
+  .slotix-quick:hover {
+    transform: none !important;
+  }
+
+  .slotix-meter > span {
+    transition: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slotix-transition,
+  .slotix-card-hover {
+    transition-duration: 0.01ms !important;
+  }
+
+  .slotix-press:active:not(:disabled),
+  .slotix-card-hover:hover {
+    transform: none !important;
+  }
+
+  .slotix-skeleton {
+    animation: none !important;
+    background: #13151b;
+  }
+}
+
+/* ==========================================================================
+   OBSIDIAN SYSTEM
+   One calm surface ladder, hairline borders and a single accent. Large glow
+   halos and neon gradient fills are removed here; the accent is reserved for
+   primary actions, active navigation, focus rings and live telemetry.
+   ========================================================================== */
+
+:root {
+  --obs-canvas: var(--bg-canvas);
+  --obs-surface: var(--bg-surface);
+  --obs-well: var(--bg-elevated);
+  --obs-pressed: #202430;
+  --obs-border: var(--border-subtle);
+  --obs-border-hover: rgba(255, 255, 255, 0.14);
+  --obs-text: var(--text-primary);
+  --obs-text-secondary: var(--text-secondary);
+  --obs-text-muted: #64748b;
+  --obs-accent: var(--accent-copper);
+
+  --slotix-bg: var(--obs-canvas);
+  --slotix-sidebar: var(--obs-surface);
+  --slotix-card: var(--obs-surface);
+  --slotix-surface: var(--obs-well);
+  --slotix-accent: var(--obs-accent);
+  --slotix-accent-hover: #f28c6b;
+  --slotix-text: var(--obs-text);
+  --slotix-text-secondary: var(--obs-text-secondary);
+  --slotix-border: #262932;
+}
+
+/* --- Surface discipline -------------------------------------------------- */
+
+.slotix-panel,
+.slotix-kpi,
+.slotix-quick,
+.slotix-hero,
+.obs-card {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.03), transparent 40%),
+    var(--obs-surface) !important;
+  border-color: rgba(224, 122, 95, 0.18) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 16px 38px -28px rgba(0, 0, 0, 0.95),
+    0 0 0 1px rgba(224, 122, 95, 0.05) !important;
+}
+
+.obs-card {
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 14px;
+}
+
+.obs-well {
+  background: var(--obs-well) !important;
+  border: 1px solid var(--obs-border);
+  border-radius: 10px;
+}
+
+.obs-pressed,
+.obs-interactive:hover {
+  background: var(--obs-pressed) !important;
+}
+
+.obs-interactive {
+  transition:
+    background-color 180ms var(--slotix-ease),
+    border-color 180ms var(--slotix-ease);
+}
+
+.obs-interactive:hover {
+  border-color: var(--obs-border-hover) !important;
+}
+
+.slotix-panel:hover {
+  border-color: rgba(224, 122, 95, 0.32) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 12px 32px -22px rgba(224, 122, 95, 0.25),
+    0 0 0 1px rgba(224, 122, 95, 0.08) !important;
+}
+
+/* Kill the decorative neon: no halos, no gradient numbers. */
+.slotix-hero::after,
+.slotix-kpi::after {
+  display: none;
+}
+
+.slotix-hero {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.04), transparent 44%),
+    var(--obs-surface) !important;
+  border-color: rgba(224, 122, 95, 0.26) !important;
+  border-radius: 16px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 0 0 1px rgba(224, 122, 95, 0.08),
+    0 24px 56px -38px rgba(224, 122, 95, 0.3) !important;
+}
+
+.slotix-hero::before {
+  opacity: 0.32;
+}
+
+.slotix-kpi::before {
+  height: 1px;
+  opacity: 0.55;
+}
+
+.slotix-text-gradient {
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  color: var(--obs-accent);
+  -webkit-text-fill-color: currentColor;
+}
+
+.slotix-logo-glow,
+.slotix-logo-glow:hover {
+  box-shadow: 0 0 0 1px rgba(224, 122, 95, 0.2);
+  transform: none;
+}
+
+.slotix-nav-rail::before {
+  width: 2px;
+  background: var(--obs-accent);
+  box-shadow: none;
+}
+
+.slotix-lift:hover {
+  transform: translateY(-1px);
+  border-color: var(--obs-border-hover) !important;
+  box-shadow: 0 10px 26px -22px rgba(0, 0, 0, 0.9) !important;
+}
+
+.slotix-selection,
+::selection {
+  background: rgba(224, 122, 95, 0.24);
+}
+
+/* Accent is for actions and state only. */
+.slotix-shine::after {
+  display: none;
+}
+
+.slotix-auth-card::before {
+  background: conic-gradient(
+    from var(--slotix-angle),
+    rgba(224, 122, 95, 0.35),
+    rgba(255, 255, 255, 0.04),
+    rgba(224, 122, 95, 0.35)
+  );
+  animation-duration: 14s;
+}
+
+/* --- Typography ---------------------------------------------------------- */
+
+.obs-display {
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.obs-label {
+  font-size: 11px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--obs-text-muted);
+}
+
+.obs-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+.obs-plate {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.obs-stat {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+/* --- Focus rings --------------------------------------------------------- */
+
+button:focus-visible,
+a:focus-visible,
+[role='option']:focus-visible {
+  outline: 1px solid rgba(224, 122, 95, 0.6);
+  outline-offset: 2px;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  box-shadow: 0 0 0 1px rgba(224, 122, 95, 0.6);
+  border-color: rgba(224, 122, 95, 0.6) !important;
+}
+
+/* --- Scrollbars ---------------------------------------------------------- */
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #202430;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #343846;
+}
+
+.obs-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #202430 transparent;
+}
+
+.obs-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.obs-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.obs-scroll::-webkit-scrollbar-thumb {
+  background: #202430;
+  border-radius: 999px;
+}
+
+/* --- Skeletons ----------------------------------------------------------- */
+
+.slotix-skeleton {
+  background: #1a1e28;
+  animation: obs-skeleton-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes obs-skeleton-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* --- ANPR optical viewfinder -------------------------------------------- */
+
+.obs-viewfinder {
+  position: relative;
+  background: #080d0f;
+  border: 1px solid var(--obs-border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.obs-viewfinder::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: linear-gradient(rgba(255, 255, 255, 0.022) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.022) 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: radial-gradient(120% 100% at 50% 50%, #000 40%, transparent 88%);
+}
+
+.obs-reticle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-color: rgba(224, 122, 95, 0.45);
+  border-style: solid;
+  border-width: 0;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.obs-reticle--tl {
+  top: 8px;
+  left: 8px;
+  border-top-width: 1px;
+  border-left-width: 1px;
+}
+
+.obs-reticle--tr {
+  top: 8px;
+  right: 8px;
+  border-top-width: 1px;
+  border-right-width: 1px;
+}
+
+.obs-reticle--bl {
+  bottom: 8px;
+  left: 8px;
+  border-bottom-width: 1px;
+  border-left-width: 1px;
+}
+
+.obs-reticle--br {
+  bottom: 8px;
+  right: 8px;
+  border-bottom-width: 1px;
+  border-right-width: 1px;
+}
+
+.obs-scanline {
+  position: absolute;
+  inset-inline: 8px;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(224, 122, 95, 0.35),
+    transparent
+  );
+  animation: obs-scan 5.5s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 15;
+}
+
+@keyframes obs-scan {
+  0%,
+  100% {
+    top: 14%;
+    opacity: 0;
+  }
+  45% {
+    opacity: 1;
+  }
+  60% {
+    top: 84%;
+    opacity: 0.8;
+  }
+}
+
+/* --- Stamped licence plate tag ------------------------------------------ */
+
+.obs-plate-tag {
+  display: inline-flex;
+  align-items: stretch;
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1px solid var(--obs-border-hover);
+  background: var(--obs-well);
+  color: var(--obs-text);
+  white-space: nowrap;
+}
+
+.obs-plate-tag__bar {
+  width: 3px;
+  flex: none;
+  background: #e07a5f;
+}
+
+.obs-plate-tag__body {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+}
+
+.obs-plate-tag__copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--obs-text-muted);
+  transition: color 160ms var(--slotix-ease);
+}
+
+.obs-plate-tag__copy:hover {
+  color: var(--obs-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .obs-scanline {
+    animation: none;
+    display: none;
+  }
+
+  .slotix-skeleton {
+    animation: none;
+    background: #1a1e28;
+  }
+}
+
+/* --- Data tables inside the main canvas -------------------------------- */
+
+main table thead {
+  background: var(--obs-well);
+}
+
+main table thead th {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--obs-text-muted);
+}
+
+main table tbody tr {
+  border-color: rgba(255, 255, 255, 0.05);
+}
+
+/* Sidebar and background resolve to the calm obsidian ladder. */
+.slotix-sidebar {
+  background: var(--obs-surface) !important;
+}
+
+.slotix-aurora::before,
+.slotix-aurora::after {
+  opacity: 0.22;
+  filter: blur(110px);
+}
+
+.slotix-glass {
+  background: rgba(17, 26, 30, 0.92);
+}
+
+.slotix-hairline::after {
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.07), transparent);
+}
+
+.slotix-spotlight::before {
+  background: none;
+}
+
+/* Live telemetry stays emerald green; copper is reserved for actions. */
+.slotix-live-pill {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.12);
+  color: #6ee7b7;
+}
+
+.slotix-live-pill::before {
+  background: var(--status-live);
+}
+
+.slotix-meter > span,
+.slotix-meter > span[data-tone='emerald'],
+.slotix-meter > span[data-tone='amber'],
+.slotix-meter > span[data-tone='rose'] {
+  box-shadow: none;
+}
+
+.slotix-kpi-icon {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: var(--obs-border);
+  color: var(--obs-accent);
+}
+
+.slotix-chip {
+  color: var(--obs-text-secondary);
+}
+
+/* --------------------------------------------------------------------------
+   Reports & Analytics print styles
+   Chrome is hidden, colours are kept so the dark charts stay legible in PDF.
+   -------------------------------------------------------------------------- */
+@media print {
+  .slotix-print-hide,
+  .slotix-sidebar,
+  .slotix-no-print,
+  nav[aria-label='Mobile quick navigation'],
+  [role='dialog'] {
+    display: none !important;
+  }
+
+  html,
+  body {
+    background: #090a0d !important;
+  }
+
+  .reports-print,
+  .reports-print * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .reports-print {
+    max-width: none !important;
+  }
+
+  .reports-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none !important;
+  }
+
+  .reports-print .grid {
+    gap: 8px !important;
+  }
+
+  @page {
+    margin: 10mm;
+  }
+}
+
+/* ==========================================================================
+   Luminous copper edge lighting
+   Basalt (#090A0D / #060709), Brushed Titanium (#13151B) and Warm Copper
+   (#E07A5F / #F28C6B) only. Adds a crisp top specular sheen and a soft warm
+   ambient glow to staff hero cards, primary cards and active navigation.
+   ========================================================================== */
+
+/* Staff dashboard hero: ambient copper wash + upper-border specular sheen. */
+.slotix-hero-luminous {
+  isolation: isolate;
+  border-color: rgba(224, 122, 95, 0.25) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(242, 140, 107, 0.22),
+    0 0 0 1px rgba(224, 122, 95, 0.10),
+    0 0 36px -16px rgba(224, 122, 95, 0.28),
+    0 20px 52px -34px rgba(224, 122, 95, 0.30),
+    0 24px 56px -38px rgba(0, 0, 0, 0.95) !important;
+}
+
+.slotix-hero-luminous::after {
+  display: block;
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  border-radius: inherit;
+  background:
+    linear-gradient(
+        90deg,
+        transparent,
+        rgba(242, 140, 107, 0.72),
+        rgba(224, 122, 95, 0.35),
+        transparent
+      )
+      top center / 100% 1px no-repeat,
+    radial-gradient(72% 110% at 50% 0%, rgba(224, 122, 95, 0.20), transparent 72%),
+    radial-gradient(46% 84% at 14% 0%, rgba(242, 140, 107, 0.14), transparent 70%);
+  box-shadow: inset 0 1px 16px -6px rgba(242, 140, 107, 0.5);
+  animation: none;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Primary cards: subtle top light sheen + soft copper ambient glow. */
+.slotix-panel,
+.slotix-kpi,
+.obs-card {
+  background:
+    linear-gradient(
+        90deg,
+        transparent,
+        rgba(242, 140, 107, 0.34),
+        rgba(224, 122, 95, 0.16),
+        transparent
+      )
+      top center / 100% 1px no-repeat,
+    linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent 42%),
+    var(--obs-surface) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 0 0 1px rgba(224, 122, 95, 0.06),
+    0 0 28px -18px rgba(224, 122, 95, 0.20),
+    0 16px 38px -28px rgba(0, 0, 0, 0.95) !important;
+}
+
+.slotix-panel:hover {
+  border-color: rgba(224, 122, 95, 0.34) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 0 0 1px rgba(224, 122, 95, 0.10),
+    0 0 30px -14px rgba(224, 122, 95, 0.28),
+    0 14px 34px -24px rgba(0, 0, 0, 0.95) !important;
+}
+
+/* Active navigation state: warm copper inner light + top highlight. */
+.slotix-nav-active {
+  border-color: rgba(224, 122, 95, 0.34) !important;
+  background:
+    linear-gradient(180deg, rgba(242, 140, 107, 0.12), rgba(224, 122, 95, 0.05)),
+    rgba(224, 122, 95, 0.08) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(242, 140, 107, 0.38),
+    inset 0 0 20px -8px rgba(224, 122, 95, 0.38),
+    0 0 22px -10px rgba(224, 122, 95, 0.26) !important;
+}
+
+/* ==========================================================================
+   Rich metric cards & summary tiles
+   Dark titanium surface, hairline border, crisp copper top-edge shine and a
+   soft hover glow. Applied to every KPI and panel card across the app.
+   ========================================================================== */
+
+.slotix-panel,
+.slotix-kpi,
+.obs-card,
+.slotix-mini {
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+/* Panels get a faint blueprint grid + radial copper warmth for depth. */
+.slotix-panel {
+  background:
+    linear-gradient(
+        90deg,
+        transparent,
+        rgba(242, 140, 107, 0.5),
+        rgba(224, 122, 95, 0.2),
+        transparent
+      )
+      top center / 100% 1px no-repeat,
+    radial-gradient(120% 90% at 100% 0%, rgba(224, 122, 95, 0.06), transparent 55%),
+    linear-gradient(rgba(255, 255, 255, 0.015) 1px, transparent 1px) 0 0 / 28px 28px,
+    linear-gradient(90deg, rgba(255, 255, 255, 0.015) 1px, transparent 1px) 0 0 / 28px 28px,
+    linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent 42%),
+    var(--obs-surface) !important;
+}
+
+.slotix-panel:hover,
+.obs-card:hover,
+.slotix-mini:hover {
+  border-color: rgba(224, 122, 95, 0.34) !important;
+}
+
+/* KPI tiles: layered titanium gradient, subtle grid, copper edge sheen. */
+.slotix-kpi {
+  background:
+    linear-gradient(
+        90deg,
+        transparent,
+        rgba(242, 140, 107, 0.55),
+        rgba(224, 122, 95, 0.24),
+        transparent
+      )
+      top center / 100% 1.5px no-repeat,
+    radial-gradient(120% 120% at 100% 0%, rgba(224, 122, 95, 0.08), transparent 55%),
+    linear-gradient(rgba(255, 255, 255, 0.017) 1px, transparent 1px) 0 0 / 26px 26px,
+    linear-gradient(90deg, rgba(255, 255, 255, 0.017) 1px, transparent 1px) 0 0 / 26px 26px,
+    linear-gradient(160deg, #1a1e28 0%, #13151b 55%, #101217 100%) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 20px 30px -26px rgba(242, 140, 107, 0.4),
+    0 0 0 1px rgba(255, 255, 255, 0.04),
+    0 18px 40px -28px rgba(0, 0, 0, 0.95),
+    0 0 26px -18px rgba(224, 122, 95, 0.3) !important;
+  transition:
+    border-color 220ms var(--slotix-ease),
+    box-shadow 220ms var(--slotix-ease),
+    transform 220ms var(--slotix-ease);
+}
+
+.slotix-kpi::before {
+  height: 1.5px;
+  opacity: 1;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(242, 140, 107, 0.7),
+    rgba(224, 122, 95, 0.3),
+    transparent
+  );
+}
+
+.slotix-kpi::after {
+  display: block;
+  right: -28px;
+  bottom: -36px;
+  width: 124px;
+  height: 124px;
+  background: radial-gradient(circle, var(--kpi-glow, rgba(224, 122, 95, 0.16)), transparent 68%);
+  opacity: 0.85;
+}
+
+.slotix-kpi:hover {
+  border-color: rgba(224, 122, 95, 0.34) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    inset 0 20px 32px -24px rgba(242, 140, 107, 0.5),
+    0 0 0 1px rgba(224, 122, 95, 0.14),
+    0 20px 44px -26px rgba(0, 0, 0, 0.95),
+    0 0 36px -12px rgba(224, 122, 95, 0.42) !important;
+}
+
+.slotix-kpi-icon {
+  width: 2.15rem;
+  height: 2.15rem;
+  border-radius: 0.72rem;
+  border: 1px solid rgba(224, 122, 95, 0.32) !important;
+  background: linear-gradient(160deg, rgba(224, 122, 95, 0.2), rgba(224, 122, 95, 0.05)) !important;
+  color: #f28c6b !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 0 16px -8px rgba(224, 122, 95, 0.65);
+}
+
+/* Compact summary tiles (2x2 grids) share the titanium depth. */
+.slotix-mini {
+  background:
+    linear-gradient(
+        90deg,
+        transparent,
+        rgba(242, 140, 107, 0.42),
+        transparent
+      )
+      top center / 100% 1px no-repeat,
+    radial-gradient(120% 120% at 100% 0%, rgba(224, 122, 95, 0.06), transparent 58%),
+    linear-gradient(160deg, rgba(26, 30, 40, 0.96), rgba(19, 21, 27, 0.98)) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 0 0 1px rgba(224, 122, 95, 0.04),
+    0 14px 28px -24px rgba(0, 0, 0, 0.95) !important;
+  transition:
+    border-color 220ms var(--slotix-ease),
+    box-shadow 220ms var(--slotix-ease),
+    transform 220ms var(--slotix-ease);
+}
+
+.slotix-mini:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 0 0 1px rgba(224, 122, 95, 0.1),
+    0 0 26px -14px rgba(224, 122, 95, 0.35),
+    0 16px 30px -24px rgba(0, 0, 0, 0.95) !important;
+}
+
+.slotix-mini-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 0.45rem;
+  border: 1px solid rgba(224, 122, 95, 0.28);
+  background: rgba(224, 122, 95, 0.1);
+  color: #f28c6b;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slotix-mini:hover,
+  .slotix-kpi:hover {
+    transform: none !important;
+  }
+}
+
+/* ==========================================================================
+   Boot preloader: 0-100% car progress in basalt, titanium and copper
+   ========================================================================== */
+
+@keyframes slotix-preloader-breathe {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes slotix-car-bob {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-1.2px);
+  }
+}
+
+@keyframes slotix-wheel-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.slotix-preloader {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 24px;
+  background:
+    radial-gradient(90% 70% at 50% 42%, rgba(224, 122, 95, 0.09), transparent 62%),
+    radial-gradient(60% 50% at 50% 100%, rgba(242, 140, 107, 0.05), transparent 70%),
+    #090a0d;
+  color: #f8fafc;
+  font-family: var(--font-sans);
+}
+
+.slotix-preloader__grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.75;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+  background-size: 52px 52px;
+  -webkit-mask-image: radial-gradient(72% 64% at 50% 50%, #000 18%, transparent 78%);
+  mask-image: radial-gradient(72% 64% at 50% 50%, #000 18%, transparent 78%);
+}
+
+.slotix-preloader__glow {
+  position: absolute;
+  width: min(720px, 115vw);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle,
+    rgba(224, 122, 95, 0.16),
+    rgba(242, 140, 107, 0.05) 44%,
+    transparent 68%
+  );
+  animation: slotix-preloader-breathe 4.6s ease-in-out infinite;
+}
+
+.slotix-preloader__shell {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 34px;
+  width: min(460px, 100%);
+}
+
+.slotix-preloader__brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.slotix-preloader__mark {
+  display: inline-flex;
+  padding: 8px;
+  border-radius: 1.35rem;
+  border: 1px solid rgba(224, 122, 95, 0.3);
+  background: linear-gradient(160deg, rgba(242, 140, 107, 0.2), rgba(224, 122, 95, 0.04));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 0 0 1px rgba(224, 122, 95, 0.08),
+    0 18px 50px -22px rgba(224, 122, 95, 0.55);
+}
+
+.slotix-preloader__eyebrow {
+  margin-top: 18px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: #e07a5f;
+}
+
+.slotix-preloader__title {
+  margin: 7px 0 0;
+  font-family: var(--font-display);
+  font-size: clamp(26px, 5vw, 34px);
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  color: #f8fafc;
+}
+
+.slotix-preloader__title span {
+  color: #f28c6b;
+}
+
+.slotix-preloader__meter {
+  width: 100%;
+}
+
+.slotix-preloader__readout {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 4px;
+}
+
+.slotix-preloader__status {
+  padding-bottom: 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+.slotix-preloader__percent {
+  font-family: var(--font-mono);
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+}
+
+.slotix-preloader__percent span {
+  margin-left: 2px;
+  font-size: 15px;
+  font-weight: 500;
+  color: #f28c6b;
+}
+
+.slotix-preloader__track {
+  position: relative;
+  height: 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(224, 122, 95, 0.2);
+  background: linear-gradient(180deg, #0c0e12, #151820);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.85),
+    0 0 0 1px rgba(0, 0, 0, 0.4),
+    0 12px 34px -18px rgba(224, 122, 95, 0.45);
+}
+
+.slotix-preloader__fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  min-width: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(224, 122, 95, 0.35), #e07a5f 46%, #f28c6b);
+  box-shadow:
+    0 0 18px rgba(224, 122, 95, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  will-change: width;
+}
+
+.slotix-preloader__head {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: #fff1ea;
+  box-shadow:
+    0 0 12px 2px rgba(242, 140, 107, 0.9),
+    0 0 28px rgba(224, 122, 95, 0.65);
+  transition: opacity 160ms linear;
+  pointer-events: none;
+}
+
+.slotix-preloader__car {
+  position: absolute;
+  bottom: 8px;
+  width: 58px;
+  height: 31px;
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.55));
+  pointer-events: none;
+  will-change: left;
+}
+
+.slotix-preloader__car svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  animation: slotix-car-bob 0.62s ease-in-out infinite alternate;
+}
+
+.slotix-loader-wheel {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: slotix-wheel-spin 0.48s linear infinite;
+}
+
+.slotix-preloader__ticks {
+  height: 7px;
+  margin-top: 20px;
+  background-image: linear-gradient(90deg, rgba(255, 255, 255, 0.16) 1px, transparent 1px);
+  background-size: 10% 6px;
+  background-repeat: repeat-x;
+  opacity: 0.65;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+}
+
+.slotix-preloader__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #64748b;
+}
+
+.slotix-preloader__foot-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #e07a5f;
+  box-shadow: 0 0 10px rgba(224, 122, 95, 0.8);
+}
+
+.slotix-preloader__foot-sep {
+  color: rgba(224, 122, 95, 0.6);
+}
+
+/* ==========================================================================
+   Motion polish: fast entrances, modal and drawer transitions, hover glow
+   ========================================================================== */
+
+@keyframes slotix-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes slotix-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes slotix-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes slotix-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.slotix-page-in {
+  animation-duration: 180ms;
+}
+
+.slotix-stagger > * {
+  animation-duration: 320ms;
+}
+
+.slotix-dialog-backdrop {
+  animation: slotix-backdrop-in 180ms var(--slotix-ease) both;
+}
+
+.slotix-dialog-panel {
+  animation: slotix-dialog-in 240ms var(--slotix-ease) both;
+}
+
+.slotix-drawer-backdrop {
+  animation: slotix-backdrop-in 200ms var(--slotix-ease) both;
+}
+
+.slotix-drawer-panel {
+  animation: slotix-drawer-in 280ms var(--slotix-ease) both;
+}
+
+.slotix-pop-in {
+  animation: slotix-pop-in 180ms var(--slotix-ease) both;
+  transform-origin: top right;
+}
+
+.slotix-lift {
+  will-change: transform;
+  transition:
+    transform 200ms var(--slotix-ease),
+    border-color 200ms var(--slotix-ease),
+    box-shadow 200ms var(--slotix-ease),
+    background-color 200ms var(--slotix-ease);
+}
+
+.slotix-lift:hover {
+  transform: translateY(-2px);
+  border-color: rgba(224, 122, 95, 0.42) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 0 0 1px rgba(224, 122, 95, 0.1),
+    0 16px 34px -24px rgba(0, 0, 0, 0.95),
+    0 0 30px -14px rgba(224, 122, 95, 0.38) !important;
+}
+
+.slotix-lift:active {
+  transform: translateY(0) scale(0.995);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slotix-preloader__glow,
+  .slotix-preloader__car svg,
+  .slotix-loader-wheel {
+    animation: none !important;
+  }
+
+  .slotix-dialog-backdrop,
+  .slotix-dialog-panel,
+  .slotix-drawer-backdrop,
+  .slotix-drawer-panel,
+  .slotix-pop-in {
+    animation: none !important;
+  }
+
+  .slotix-lift:hover,
+  .slotix-lift:active {
+    transform: none !important;
+  }
+}
+
+/* ==========================================================================
+   Card hover system: -4px lift, warm copper glow and clockwise border beam.
+   Position is set in the components layer so Tailwind utilities (absolute,
+   fixed) can still override it. The beam is a masked conic gradient on the
+   ::before ring, so text and controls inside the card stay crisp.
+   ========================================================================== */
+
+@keyframes slotix-border-beam-spin {
+  from {
+    --slotix-angle: 0deg;
+  }
+  to {
+    --slotix-angle: 360deg;
+  }
+}
+
+@layer components {
+  :is(
+      .slotix-panel,
+      .slotix-kpi,
+      .obs-card,
+      .slotix-mini,
+      .slotix-quick,
+      .slotix-lift,
+      .slotix-tile,
+      .slotix-card-hover,
+      .reports-card
+    ) {
+    position: relative;
+    transition:
+      transform 220ms var(--slotix-ease),
+      border-color 220ms var(--slotix-ease),
+      box-shadow 220ms var(--slotix-ease),
+      background-color 220ms var(--slotix-ease);
+  }
+}
+
+:is(
+    .slotix-panel,
+    .slotix-kpi,
+    .obs-card,
+    .slotix-mini,
+    .slotix-quick,
+    .slotix-lift,
+    .slotix-tile,
+    .slotix-card-hover,
+    .reports-card
+  )::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  padding: 1.5px;
+  border-radius: inherit;
+  background: conic-gradient(
+    from var(--slotix-angle),
+    transparent 0deg,
+    transparent 40deg,
+    rgba(224, 122, 95, 0.2) 66deg,
+    #e07a5f 86deg,
+    #ffd9cc 96deg,
+    #f28c6b 106deg,
+    rgba(242, 140, 107, 0.32) 126deg,
+    transparent 164deg,
+    transparent 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity 200ms var(--slotix-ease);
+  pointer-events: none;
+  z-index: 20;
+}
+
+@media (hover: hover) {
+  :is(
+      .slotix-panel,
+      .slotix-kpi,
+      .obs-card,
+      .slotix-mini,
+      .slotix-quick,
+      .slotix-lift,
+      .slotix-tile,
+      .slotix-card-hover,
+      .reports-card
+    ):hover:not(
+      :has(
+          :is(
+              .slotix-panel,
+              .slotix-kpi,
+              .obs-card,
+              .slotix-mini,
+              .slotix-quick,
+              .slotix-lift,
+              .slotix-tile
+            )
+            :hover
+        )
+    ) {
+    transform: translateY(-4px);
+    border-color: rgba(224, 122, 95, 0.42) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.1),
+      0 0 0 1px rgba(224, 122, 95, 0.16),
+      0 22px 44px -26px rgba(0, 0, 0, 0.95),
+      0 0 30px -8px rgba(224, 122, 95, 0.46),
+      0 0 64px -20px rgba(242, 140, 107, 0.36) !important;
+  }
+
+  :is(
+      .slotix-panel,
+      .slotix-kpi,
+      .obs-card,
+      .slotix-mini,
+      .slotix-quick,
+      .slotix-lift,
+      .slotix-tile,
+      .slotix-card-hover,
+      .reports-card
+    ):hover:not(
+      :has(
+          :is(
+              .slotix-panel,
+              .slotix-kpi,
+              .obs-card,
+              .slotix-mini,
+              .slotix-quick,
+              .slotix-lift,
+              .slotix-tile
+            )
+            :hover
+        )
+    )::before {
+    opacity: 1;
+    animation: slotix-border-beam-spin 2.4s linear infinite;
+  }
+}
+
+:is(.slotix-lift, .slotix-quick, .slotix-card-hover):active {
+  transform: translateY(-1px) scale(0.995);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(
+      .slotix-panel,
+      .slotix-kpi,
+      .obs-card,
+      .slotix-mini,
+      .slotix-quick,
+      .slotix-lift,
+      .slotix-tile,
+      .slotix-card-hover,
+      .reports-card
+    ) {
+    transition-duration: 0.01ms !important;
+  }
+
+  :is(
+      .slotix-panel,
+      .slotix-kpi,
+      .obs-card,
+      .slotix-mini,
+      .slotix-quick,
+      .slotix-lift,
+      .slotix-tile,
+      .slotix-card-hover,
+      .reports-card
+    )::before {
+    display: none !important;
+  }
+
+  :is(
+      .slotix-panel,
+      .slotix-kpi,
+      .obs-card,
+      .slotix-mini,
+      .slotix-quick,
+      .slotix-lift,
+      .slotix-tile,
+      .slotix-card-hover,
+      .reports-card
+    ):hover,
+  :is(.slotix-lift, .slotix-quick, .slotix-card-hover):active {
+    transform: none !important;
+  }
+}
+
+/* ==========================================================================
+   Brand squircle, copper trail/headlight, shimmer skeleton and liquid glass
+   ========================================================================== */
+
+/* Brand mark: crisp rounded square with copper hairline and soft glow. */
+.slotix-logo-squircle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: clamp(9px, 30%, 16px);
+  border: 1px solid rgba(224, 122, 95, 0.38);
+  background: #13151b;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 0 0 1px rgba(0, 0, 0, 0.45),
+    0 8px 22px -10px rgba(224, 122, 95, 0.5);
+}
+
+/* Car lights: copper trail behind (left) and headlight cone ahead (right). */
+.slotix-preloader__trail {
+  position: absolute;
+  left: -40px;
+  top: 46%;
+  width: 46px;
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, rgba(224, 122, 95, 0.55));
+  filter: blur(1.5px);
+  animation: slotix-trail-flicker 0.9s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+
+.slotix-preloader__headlight {
+  position: absolute;
+  right: -30px;
+  top: 50%;
+  width: 32px;
+  height: 22px;
+  transform: translateY(-50%);
+  background: linear-gradient(90deg, rgba(255, 236, 222, 0.55), rgba(242, 140, 107, 0.16) 55%, transparent);
+  clip-path: polygon(0 38%, 100% 0, 100% 100%, 0 62%);
+  filter: blur(0.6px);
+  animation: slotix-headlight-glow 1.1s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+
+@keyframes slotix-trail-flicker {
+  from {
+    opacity: 0.55;
+    transform: scaleX(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1.08);
+  }
+}
+
+@keyframes slotix-headlight-glow {
+  from {
+    opacity: 0.6;
+  }
+  to {
+    opacity: 0.95;
+  }
+}
+
+/* Refresh skeleton: dark titanium blocks with a diagonal copper specular sweep. */
+@keyframes slotix-skeleton-pan {
+  0% {
+    background-position: 180% 0, 0 0;
+  }
+  100% {
+    background-position: -180% 0, 0 0;
+  }
+}
+
+.slotix-skeleton {
+  background-color: #13151b !important;
+  background-image:
+    linear-gradient(
+      115deg,
+      transparent 22%,
+      rgba(224, 122, 95, 0.1) 38%,
+      rgba(242, 140, 107, 0.26) 50%,
+      rgba(224, 122, 95, 0.1) 62%,
+      transparent 78%
+    ),
+    linear-gradient(180deg, #1b1e26, #13151b) !important;
+  background-size: 220% 100%, 100% 100% !important;
+  background-repeat: no-repeat !important;
+  animation: slotix-skeleton-pan 1.7s linear infinite !important;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* Liquid dark-glass sidebar: translucent backdrop and specular inner edge. */
+.slotix-sidebar.slotix-sidebar-glass,
+.slotix-sidebar-glass {
+  background: rgba(15, 17, 23, 0.78) !important;
+  backdrop-filter: blur(24px) saturate(130%);
+  -webkit-backdrop-filter: blur(24px) saturate(130%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset -1px 0 0 rgba(242, 140, 107, 0.08),
+    12px 0 36px -28px rgba(0, 0, 0, 0.95);
+}
+
+/* Liquid gliding active pill: copper-tinted glass with soft glow. */
+.slotix-nav-active.slotix-nav-pill {
+  border-color: rgba(224, 122, 95, 0.4) !important;
+  background:
+    linear-gradient(120deg, rgba(242, 140, 107, 0.2), rgba(224, 122, 95, 0.07) 55%, rgba(242, 140, 107, 0.14)),
+    rgba(15, 17, 23, 0.55) !important;
+  backdrop-filter: blur(14px) saturate(125%);
+  -webkit-backdrop-filter: blur(14px) saturate(125%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 226, 0.28),
+    inset 0 0 18px -8px rgba(224, 122, 95, 0.45),
+    0 8px 24px -12px rgba(224, 122, 95, 0.55),
+    0 0 22px -10px rgba(224, 122, 95, 0.4) !important;
+  will-change: transform;
+}
+
+.slotix-nav-item {
+  transition:
+    background-color 200ms var(--slotix-ease),
+    color 200ms var(--slotix-ease),
+    transform 200ms var(--slotix-ease),
+    box-shadow 200ms var(--slotix-ease);
+}
+
+.slotix-nav-item:hover:not([aria-current='page']) {
+  background: rgba(242, 140, 107, 0.06);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slotix-skeleton {
+    animation: none !important;
+    background-position: 0 0, 0 0 !important;
+  }
+
+  .slotix-preloader__trail,
+  .slotix-preloader__headlight {
+    animation: none !important;
+  }
+}
+
+
+/* ==========================================================================
+   Profile & Support: glass tab pills, hairline sub-cards and domain badges
+   ========================================================================== */
+
+.slotix-profile-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent 60%),
+    rgba(19, 21, 27, 0.82);
+  backdrop-filter: blur(16px) saturate(125%);
+  -webkit-backdrop-filter: blur(16px) saturate(125%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 14px 30px -24px rgba(0, 0, 0, 0.95);
+}
+
+.slotix-profile-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 500;
+  color: #94a3b8;
+  cursor: pointer;
+  transition:
+    background-color 160ms var(--slotix-ease),
+    border-color 160ms var(--slotix-ease),
+    color 160ms var(--slotix-ease),
+    box-shadow 160ms var(--slotix-ease),
+    transform 160ms var(--slotix-ease);
+}
+
+.slotix-profile-tab > svg,
+.slotix-profile-tab > span:not(.slotix-subtab-pill) {
+  position: relative;
+  z-index: 1;
+}
+
+.slotix-profile-tab:hover {
+  color: #f8fafc;
+  background: rgba(242, 140, 107, 0.07);
+  border-color: rgba(242, 140, 107, 0.16);
+}
+
+/* Active sub-tab: same liquid copper-glass as the selected sidebar item. */
+.slotix-profile-tab.is-active {
+  color: #fff7ed;
+  opacity: 1;
+  font-weight: 600;
+  background: transparent;
+  border-color: transparent;
+}
+
+.slotix-profile-tab.is-active:hover {
+  background: transparent;
+  border-color: transparent;
+}
+
+.slotix-subtab-pill {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: 10px;
+  border: 1px solid rgba(224, 122, 95, 0.45);
+  background:
+    linear-gradient(120deg, rgba(242, 140, 107, 0.18), rgba(224, 122, 95, 0.06) 55%, rgba(242, 140, 107, 0.12)),
+    rgba(224, 122, 95, 0.16);
+  backdrop-filter: blur(14px) saturate(125%);
+  -webkit-backdrop-filter: blur(14px) saturate(125%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 226, 0.28),
+    inset 0 0 18px -8px rgba(224, 122, 95, 0.45),
+    0 8px 24px -12px rgba(224, 122, 95, 0.55),
+    0 0 22px -10px rgba(224, 122, 95, 0.4);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.slotix-profile-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #f43f5e;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.slotix-profile-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  transition:
+    transform 220ms var(--slotix-ease),
+    border-color 220ms var(--slotix-ease),
+    box-shadow 220ms var(--slotix-ease);
+}
+
+.slotix-profile-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(224, 122, 95, 0.34) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 0 0 1px rgba(224, 122, 95, 0.12),
+    0 0 30px -14px rgba(224, 122, 95, 0.38),
+    0 18px 38px -26px rgba(0, 0, 0, 0.95) !important;
+}
+
+.slotix-profile-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  width: 36px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  color: #f28c6b;
+  border: 1px solid rgba(224, 122, 95, 0.3);
+  background:
+    linear-gradient(160deg, rgba(242, 140, 107, 0.18), rgba(224, 122, 95, 0.05)),
+    #13151b;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 6px 16px -10px rgba(224, 122, 95, 0.55);
+}
+
+.slotix-profile-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #f28c6b;
+  border: 1px solid rgba(224, 122, 95, 0.28);
+  background: rgba(224, 122, 95, 0.08);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slotix-profile-card:hover {
+    transform: none !important;
+  }
+
+  .slotix-profile-tab {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Login card + panel: hover border light sweep, copper glow and lift support. */
+.slotix-auth-card {
+  transition:
+    box-shadow 280ms var(--slotix-ease),
+    border-color 280ms var(--slotix-ease);
+}
+
+.slotix-auth-card::before {
+  opacity: 0.4;
+  transition: opacity 280ms ease;
+}
+
+.slotix-auth-card:hover::before,
+.slotix-auth-card:focus-within::before {
+  opacity: 1;
+  animation-duration: 2.6s;
+  filter: saturate(1.35) brightness(1.3);
+}
+
+.slotix-auth-card:hover,
+.slotix-auth-card:focus-within {
+  border-color: rgba(224, 122, 95, 0.34);
+  box-shadow:
+    0 44px 120px -50px rgba(0, 0, 0, 0.95),
+    0 0 64px -26px rgba(224, 122, 95, 0.55);
+}
+
+.slotix-auth-aside {
+  transition:
+    box-shadow 280ms var(--slotix-ease),
+    border-color 280ms var(--slotix-ease);
+}
+
+.slotix-auth-aside:hover {
+  border-color: rgba(224, 122, 95, 0.28);
+  box-shadow: 0 0 70px -34px rgba(224, 122, 95, 0.6);
+}
+
+.slotix-auth-error-pulse {
+  animation: slotix-error-ring 620ms ease-out;
+  border-color: rgba(251, 113, 133, 0.75) !important;
+}
+
+@keyframes slotix-error-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(251, 113, 133, 0);
+  }
+  35% {
+    box-shadow:
+      0 0 0 3px rgba(251, 113, 133, 0.28),
+      0 0 28px -10px rgba(251, 113, 133, 0.7);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(251, 113, 133, 0);
+  }
+}

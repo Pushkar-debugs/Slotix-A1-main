@@ -1,0 +1,1255 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { motion } from 'motion/react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
+  BarChart3,
+  Building2,
+  CreditCard,
+  Eye,
+  EyeOff,
+  HelpCircle,
+  KeyRound,
+  LayoutDashboard,
+  MapPin,
+  QrCode,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  Sliders,
+  Tag,
+  Trash2,
+  UserCog,
+  Users,
+} from 'lucide-react';
+import { apiRequest } from '../../services/api';
+import { useToast } from '../../components/Toast';
+import { useAuth } from '../../context/AuthContext';
+import { DashboardSkeleton } from '../../components/ui/SlotixUI';
+import {
+  PaymentRecord,
+  SupportReport,
+  SystemSetting,
+  UserProfile,
+} from '../../types/slotix';
+import { formatCurrency, formatDateTime } from '../../utils/format';
+import { AdminParkingConfigPanel } from './AdminConfigPanels';
+import { AdminDashboardPanels } from '../dashboards/AdminDashboardPanels';
+import { ReportsAnalyticsView } from '../reports/ReportsAnalyticsView';
+import { AvatarEditor } from '../../components/ProfileAvatar';
+import { UpiSettingsForm } from '../../components/UpiSettingsForm';
+
+const settingsInputClass =
+  'w-full rounded-lg border border-white/[0.08] bg-[#0f1117] px-3 py-2 text-xs text-[#f8fafc] placeholder:text-[#64748b] outline-none transition-colors focus:border-[#e07a5f] focus:ring-2 focus:ring-[#e07a5f]/20';
+
+type AdminIconType = React.ComponentType<{ className?: string }>;
+
+function AdminSettingsHeading({
+  icon: Icon,
+  title,
+  subtitle,
+  badge,
+  badgeIcon: BadgeIcon,
+}: {
+  icon: AdminIconType;
+  title: string;
+  subtitle?: string;
+  badge: string;
+  badgeIcon: AdminIconType;
+}) {
+  return (
+    <div className="relative flex items-start gap-3 pr-14">
+      <span className="slotix-profile-icon">
+        <Icon className="h-[18px] w-[18px]" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <h2 className="text-sm font-semibold text-[#f8fafc]">{title}</h2>
+        {subtitle && <p className="mt-0.5 text-xs leading-relaxed text-[#94a3b8]">{subtitle}</p>}
+      </div>
+      <span className="slotix-profile-badge">
+        <BadgeIcon className="h-3 w-3" />
+        {badge}
+      </span>
+    </div>
+  );
+}
+
+export type AdminSection =
+  | 'dashboard'
+  | 'users'
+  | 'managers'
+  | 'finance'
+  | 'reports'
+  | 'settings'
+  | 'support'
+  | 'categories';
+
+interface AdminDashboardData {
+  kpis: {
+    totalUsers: number;
+    normalUsers: number;
+    parkingManagers: number;
+    admins: number;
+    totalLocations: number;
+    activeLocations: number;
+    totalSlots: number;
+    availableSlots: number;
+    activeSessions: number;
+    totalBookings: number;
+    verifiedRevenueCents: number;
+    refundedCents: number;
+    openSupportReports: number;
+    pendingCctvAlerts: number;
+  };
+  facilityPerformance: Array<{
+    id: number;
+    code: string;
+    name: string;
+    status: string;
+    totalSlots: number;
+    availableSlots: number;
+    occupiedSlots: number;
+    bookingsCount: number;
+    revenueDollars: number;
+  }>;
+  integrationHealth?: {
+    databaseConnected: boolean;
+    googleMapsConfigured: boolean;
+    localAnprWorkerRunning?: boolean;
+    paymentSigningConfigured: boolean;
+    qrSigningConfigured?: boolean;
+    razorpayConfigured?: boolean;
+    razorpayMode?: string;
+    razorpayWebhookConfigured?: boolean;
+    missingRequiredForProduction?: string[];
+  };
+}
+
+interface AdminLocationRow {
+  id: number;
+  code: string;
+  name: string;
+  address: string;
+  city: string;
+  latitude: number;
+  longitude: number;
+  hourlyRateCents: number;
+  openingHours: string;
+  status: string;
+  totalSlots: number;
+  availableSlots: number;
+  cameraCount: number;
+  isDemoData: boolean;
+}
+
+interface ManagerAssignmentRow {
+  id: number;
+  managerProfileId: number;
+  locationId: number;
+  managerName: string;
+  managerEmail: string;
+  managerRole: string;
+  locationName: string;
+  locationCode: string;
+}
+
+interface AdminFacility {
+  id: number;
+  code: string;
+  name: string;
+}
+
+interface AdminWorkspaceProps {
+  activeSection?: AdminSection;
+  onDataMutated: () => void;
+  onSelectSection?: (section: AdminSection) => void;
+}
+
+export function AdminWorkspace({
+  activeSection = 'dashboard',
+  onDataMutated,
+  onSelectSection,
+}: AdminWorkspaceProps) {
+  const { notify } = useToast();
+  const { profile, refreshProfile } = useAuth();
+  const section: AdminSection = activeSection;
+  const [loading, setLoading] = useState(true);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  const [dashboard, setDashboard] = useState<AdminDashboardData | null>(null);
+  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [assignments, setAssignments] = useState<ManagerAssignmentRow[]>([]);
+  const [managerFacility, setManagerFacility] = useState<AdminFacility | null>(null);
+  const [locations, setLocations] = useState<AdminLocationRow[]>([]);
+  const [financeSummary, setFinanceSummary] = useState({
+    verifiedGrossCents: 0,
+    refundedCents: 0,
+    pendingCents: 0,
+    cashCents: 0,
+    onlineCents: 0,
+    totalTransactions: 0,
+  });
+  const [financeFilter, setFinanceFilter] = useState<'all' | 'cash' | 'online' | 'pending'>('all');
+  const [userPage, setUserPage] = useState(1);
+  const [transactions, setTransactions] = useState<PaymentRecord[]>([]);
+  const [supportReports, setSupportReports] = useState<SupportReport[]>([]);
+  const [feedback, setFeedback] = useState<Array<{ id: number; rating: number; comment: string; createdAt: string; bookingRef?: string; customerName?: string; locationName?: string }>>([]);
+  const [resolutionDrafts, setResolutionDrafts] = useState<Record<number, string>>({});
+
+  // Manager creation form (name + email + password)
+  const [managerName, setManagerName] = useState('');
+  const [managerEmail, setManagerEmail] = useState('');
+  const [managerPassword, setManagerPassword] = useState('');
+  const [showManagerPassword, setShowManagerPassword] = useState(false);
+  const [createdManager, setCreatedManager] = useState<{
+    fullName: string;
+    email: string;
+    password: string;
+  } | null>(null);
+
+  // Own profile & password
+  const [profileForm, setProfileForm] = useState({ fullName: '', phone: '' });
+  const [settingsTab, setSettingsTab] = useState<'profile' | 'password' | 'feedback' | 'upi'>('profile');
+  const [passwordForm, setPasswordForm] = useState({
+    currentPassword: '',
+    newPassword: '',
+    confirmPassword: '',
+  });
+
+  // Feedback & report to the platform owner
+  const [fbSubject, setFbSubject] = useState('');
+  const [fbCategory, setFbCategory] = useState('platform_issue');
+  const [fbPriority, setFbPriority] = useState('medium');
+  const [fbDescription, setFbDescription] = useState('');
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [dash, uRes, mRes, lRes, fRes, supRes, fbRes] = await Promise.all([
+        apiRequest<AdminDashboardData>('/api/admin/dashboard'),
+        apiRequest<{ users: UserProfile[] }>('/api/admin/users'),
+        apiRequest<{
+          candidates: UserProfile[];
+          locations: AdminLocationRow[];
+          facility: AdminFacility | null;
+          assignments: ManagerAssignmentRow[];
+        }>('/api/admin/managers'),
+        apiRequest<{ locations: AdminLocationRow[] }>('/api/admin/locations'),
+        apiRequest<{
+          summary: {
+            verifiedGrossCents: number;
+            refundedCents: number;
+            pendingCents: number;
+            cashCents: number;
+            onlineCents: number;
+            totalTransactions: number;
+          };
+          transactions: PaymentRecord[];
+        }>('/api/admin/finance'),
+        apiRequest<{ reports: SupportReport[] }>('/api/admin/support-reports'),
+        apiRequest<{ feedback: Array<{ id: number; rating: number; comment: string; createdAt: string; bookingRef?: string; customerName?: string; locationName?: string }> }>('/api/admin/feedback'),
+      ]);
+
+      setDashboard(dash);
+      setUsers(uRes.users);
+      setAssignments(mRes.assignments);
+      setManagerFacility(mRes.facility ?? null);
+      setLocations(lRes.locations);
+      setFinanceSummary(fRes.summary);
+      setTransactions(fRes.transactions);
+      setSupportReports(supRes.reports);
+      setFeedback(fbRes.feedback || []);
+
+      const resDrafts: Record<number, string> = {};
+      for (const r of supRes.reports) resDrafts[r.id] = r.resolutionNotes || '';
+      setResolutionDrafts(resDrafts);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to load admin console.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  useEffect(() => {
+    if (!profile) return;
+    setProfileForm({ fullName: profile.fullName ?? '', phone: profile.phone ?? '' });
+  }, [profile]);
+
+  const handleUpdateUser = async (userId: number, patch: { status: string }) => {
+    setBusyKey(`user-${userId}`);
+    try {
+      await apiRequest(`/api/admin/users/${userId}`, { method: 'PATCH', body: patch });
+      notify('User account updated and logged.', 'success');
+      await loadAll();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to update user.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleCreateManager = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const email = managerEmail.trim().toLowerCase();
+    if (managerName.trim().length < 2) {
+      notify('Type the manager full name.', 'error');
+      return;
+    }
+    if (!email) {
+      notify('Type the manager email address.', 'error');
+      return;
+    }
+    if (managerPassword.length < 6) {
+      notify('The password must be at least 6 characters.', 'error');
+      return;
+    }
+    setBusyKey('create-mgr');
+    try {
+      const res = await apiRequest<{
+        manager: { id: number; fullName: string; email: string; role: string };
+        facility: AdminFacility;
+      }>('/api/admin/managers', {
+        method: 'POST',
+        body: { fullName: managerName.trim(), email, password: managerPassword },
+      });
+      setCreatedManager({
+        fullName: res.manager.fullName,
+        email: res.manager.email,
+        password: managerPassword,
+      });
+      setManagerName('');
+      setManagerEmail('');
+      setManagerPassword('');
+      setShowManagerPassword(false);
+      notify(`Parking Manager created for ${res.facility.code}.`, 'success');
+      await loadAll();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to create the parking manager.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleRevokeAssignment = async (id: number) => {
+    setBusyKey(`revoke-${id}`);
+    try {
+      await apiRequest(`/api/admin/managers/assignments/${id}`, { method: 'DELETE' });
+      notify('Facility assignment revoked.', 'success');
+      await loadAll();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to revoke assignment.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusyKey('profile');
+    try {
+      await apiRequest('/api/admin/profile', {
+        method: 'PATCH',
+        body: { fullName: profileForm.fullName, phone: profileForm.phone },
+      });
+      await refreshProfile();
+      notify('Profile details saved.', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to save your profile.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+      notify('The new passwords do not match.', 'error');
+      return;
+    }
+    setBusyKey('password');
+    try {
+      await apiRequest('/api/admin/profile/password', {
+        method: 'PATCH',
+        body: {
+          currentPassword: passwordForm.currentPassword || undefined,
+          newPassword: passwordForm.newPassword,
+        },
+      });
+      setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      notify('Password updated.', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to update the password.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSendSuperAdminFeedback = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusyKey('superadmin-feedback');
+    try {
+      await apiRequest('/api/admin/superadmin-feedback', {
+        method: 'POST',
+        body: {
+          subject: fbSubject,
+          category: fbCategory,
+          priority: fbPriority,
+          description: fbDescription,
+        },
+      });
+      notify('Feedback sent to the Super Admin inbox.', 'success');
+      setFbSubject('');
+      setFbDescription('');
+      await loadAll();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to send feedback.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleUpdateSupportReport = async (
+    reportId: number,
+    status: string,
+    resolutionNotes: string
+  ) => {
+    setBusyKey(`sup-${reportId}`);
+    try {
+      await apiRequest(`/api/admin/support-reports/${reportId}`, {
+        method: 'PATCH',
+        body: { status, resolutionNotes },
+      });
+      notify('Customer report updated.', 'success');
+      await loadAll();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to update report.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const sectionMeta: Record<AdminSection, { label: string; icon: React.ComponentType<{ className?: string }> }> = {
+    dashboard: { label: 'Main Dashboard', icon: LayoutDashboard },
+    users: { label: 'User Management', icon: Users },
+    managers: { label: 'Parking Managers', icon: UserCog },
+    finance: { label: 'Financial Management', icon: CreditCard },
+    reports: { label: 'Reports & Analytics', icon: BarChart3 },
+    settings: { label: 'Settings & Profile', icon: Sliders },
+    support: { label: 'Customer Reports', icon: HelpCircle },
+    categories: { label: 'Parking Configuration', icon: Tag },
+  };
+  const ActiveSectionIcon = sectionMeta[section].icon;
+
+  const USERS_PER_PAGE = 10;
+  const totalUserPages = Math.max(1, Math.ceil(users.length / USERS_PER_PAGE));
+  const safeUserPage = Math.min(userPage, totalUserPages);
+  const pagedUsers = users.slice((safeUserPage - 1) * USERS_PER_PAGE, safeUserPage * USERS_PER_PAGE);
+  const filteredTransactions = transactions.filter(
+    (t) => financeFilter === 'all' || t.paymentMode === financeFilter
+  );
+
+  return (
+    <div key={section} className="flex-1 flex flex-col min-h-[calc(100vh-57px)] bg-transparent slotix-page-in">
+      {/* Main Content (Spacious full-width workspace — navigation consolidated in primary AppShell sidebar) */}
+      <main className="flex-1 w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5">
+              <ActiveSectionIcon className="w-5 h-5 text-[#e07a5f] shrink-0" />
+              <h1 className="text-xl lg:text-2xl font-bold text-[#f8fafc] truncate">
+                {sectionMeta[section].label}
+              </h1>
+            </div>
+            <p className="text-xs text-[#94a3b8] mt-1">
+              Slotix Ecosystem staff accounts, payments, locations, and platform policies
+            </p>
+          </div>
+          {/* Configuration panels own their own data load, so only one refresh control is shown. */}
+          {section !== 'categories' && (
+            <button
+              type="button"
+              onClick={() => void loadAll()}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl border border-[#262932] bg-[#13151b] hover:border-[#e07a5f]/50 px-3 py-2 text-xs font-medium text-[#f8fafc] slotix-transition slotix-press cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-[#e07a5f]' : ''}`} />
+              Refresh
+            </button>
+          )}
+        </div>
+
+        {/* 1. MAIN DASHBOARD */}
+        {section === 'dashboard' && !dashboard && loading && <DashboardSkeleton />}
+
+        {section === 'dashboard' && dashboard && (
+          <AdminDashboardPanels
+            kpis={dashboard.kpis}
+            facilityPerformance={dashboard.facilityPerformance}
+            integrationHealth={dashboard.integrationHealth}
+            supportReports={supportReports}
+            feedback={feedback}
+            finance={financeSummary}
+            transactions={transactions}
+            onSelectSection={(next) => onSelectSection?.(next)}
+          />
+        )}
+
+        {/* 2. USER MANAGEMENT */}
+        {section === 'users' && (
+          <div className="rounded-xl bg-[#13151b] border border-[#262932] overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-[#262932] text-[#94a3b8]">
+                <tr>
+                  <th className="py-3 px-4 font-medium">User</th>
+                  <th className="py-3 px-4 font-medium">Email</th>
+                  <th className="py-3 px-4 font-medium">Account Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#262932]/70">
+                {users.length === 0 ? (
+                  <tr>
+                    <td colSpan={3} className="py-8 text-center text-[#94a3b8]">
+                      No registered user accounts found.
+                    </td>
+                  </tr>
+                ) : (
+                  pagedUsers.map((u) => (
+                  <tr key={u.id} className="hover:bg-[#262932]/25">
+                    <td className="py-3 px-4 font-medium text-white">{u.fullName}</td>
+                    <td className="py-3 px-4 text-[#cbd5e1] font-mono">{u.email}</td>
+                    <td className="py-3 px-4">
+                      <select
+                        disabled={busyKey === `user-${u.id}`}
+                        value={u.status}
+                        onChange={(e) => void handleUpdateUser(u.id, { status: e.target.value })}
+                        className="rounded bg-[#13151b] border border-[#2e323c] px-2.5 py-1 text-xs text-[#f8fafc] cursor-pointer"
+                      >
+                        <option value="active">Active</option>
+                        <option value="suspended">Suspended</option>
+                      </select>
+                    </td>
+                  </tr>
+                ))
+                )}
+              </tbody>
+            </table>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#262932] px-4 py-3 text-xs text-[#94a3b8]">
+              <span className="font-mono tabular-nums">
+                Page {safeUserPage} of {totalUserPages} · {users.length} users · Top {USERS_PER_PAGE} per page
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={safeUserPage <= 1}
+                  onClick={() => setUserPage((prev) => Math.max(1, prev - 1))}
+                  className="rounded-lg border border-[#2e323c] bg-[#13151b] px-3 py-1.5 font-medium text-[#f8fafc] disabled:opacity-40 disabled:cursor-not-allowed hover:border-[#e07a5f]/50 cursor-pointer"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={safeUserPage >= totalUserPages}
+                  onClick={() => setUserPage((prev) => Math.min(totalUserPages, prev + 1))}
+                  className="rounded-lg border border-[#2e323c] bg-[#13151b] px-3 py-1.5 font-medium text-[#f8fafc] disabled:opacity-40 disabled:cursor-not-allowed hover:border-[#e07a5f]/50 cursor-pointer"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 5. PARKING CONFIGURATION */}
+        {section === 'categories' && (
+          <AdminParkingConfigPanel
+            locations={locations.map((location) => ({
+              id: location.id,
+              name: location.name,
+              code: location.code,
+            }))}
+          />
+        )}
+
+
+
+        {/* 3. PARKING MANAGER MANAGEMENT */}
+        {section === 'managers' && (
+          <div className="grid lg:grid-cols-3 gap-6">
+            <form
+              onSubmit={handleCreateManager}
+              className="rounded-xl bg-[#13151b] border border-[#262932] p-5 space-y-3.5 text-xs h-fit"
+            >
+              <h2 className="text-sm font-semibold text-white">Create a Parking Manager</h2>
+              <p className="text-[11px] text-[#94a3b8] leading-relaxed">
+                The manager signs in on the login screen and lands on the Parking Manager Panel for
+                your facility.
+              </p>
+
+              <div className="rounded-lg border border-[#e07a5f]/30 bg-[#e07a5f]/10 px-3 py-2">
+                <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#e07a5f]">
+                  <Building2 className="w-3 h-3" /> Your facility
+                </div>
+                <div className="mt-0.5 font-mono text-[11px] text-[#cbd5e1]">
+                  {managerFacility
+                    ? `${managerFacility.code} · ${managerFacility.name}`
+                    : 'No facility linked to this admin account yet'}
+                </div>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-[#94a3b8]">Manager Full Name</span>
+                <input
+                  required
+                  minLength={2}
+                  maxLength={100}
+                  placeholder="Rohit Sharma"
+                  value={managerName}
+                  onChange={(e) => setManagerName(e.target.value)}
+                  className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-white"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[#94a3b8]">Manager Email</span>
+                <input
+                  type="email"
+                  required
+                  placeholder="manager@slotix.ai"
+                  value={managerEmail}
+                  onChange={(e) => setManagerEmail(e.target.value)}
+                  className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-white font-mono"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[#94a3b8]">Set Password</span>
+                <div className="relative">
+                  <input
+                    type={showManagerPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    maxLength={128}
+                    autoComplete="new-password"
+                    placeholder="At least 6 characters"
+                    value={managerPassword}
+                    onChange={(e) => setManagerPassword(e.target.value)}
+                    className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 pr-9 text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowManagerPassword((value) => !value)}
+                    aria-label={showManagerPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#94a3b8] hover:text-white cursor-pointer"
+                  >
+                    {showManagerPassword ? (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </label>
+
+              <button
+                type="submit"
+                disabled={busyKey === 'create-mgr' || !managerFacility}
+                className="w-full rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] disabled:bg-[#262932] disabled:text-[#64748b] py-2.5 font-bold text-[#090a0d] transition-colors cursor-pointer"
+              >
+                {busyKey === 'create-mgr' ? 'Creating manager...' : 'Create Parking Manager'}
+              </button>
+
+              {createdManager && (
+                <div className="rounded-lg border border-[#e07a5f]/30 bg-[#e07a5f]/10 p-3 space-y-1.5">
+                  <div className="text-[11px] font-semibold text-[#f28c6b]">
+                    Manager created. Share these sign-in details.
+                  </div>
+                  <div className="font-mono text-[11px] text-[#cbd5e1] break-all">
+                    {createdManager.fullName}
+                  </div>
+                  <div className="font-mono text-[11px] text-[#cbd5e1] break-all">
+                    Email: {createdManager.email}
+                  </div>
+                  <div className="font-mono text-[11px] text-[#cbd5e1] break-all">
+                    Password: {createdManager.password}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCreatedManager(null)}
+                    className="text-[11px] text-[#94a3b8] hover:text-white cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+            </form>
+
+            <div className="lg:col-span-2 rounded-xl bg-[#13151b] border border-[#262932] divide-y divide-[#262932]/80 h-fit overflow-hidden">
+              <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+                <h2 className="text-sm font-semibold text-white">Assigned Managers</h2>
+                <span className="rounded-full border border-[#2e323c] bg-[#1a1e28] px-2 py-0.5 text-[11px] text-[#94a3b8]">
+                  {assignments.length}
+                </span>
+                {managerFacility && (
+                  <span className="ml-auto font-mono text-[11px] text-[#e07a5f]">
+                    {managerFacility.code}
+                  </span>
+                )}
+              </div>
+              {assignments.length === 0 ? (
+                <div className="p-8 text-center text-xs text-[#94a3b8]">
+                  No managers at {managerFacility ? managerFacility.name : 'your facility'} yet.
+                </div>
+              ) : (
+                assignments.map((a) => (
+                  <div key={a.id} className="p-4 flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">{a.managerName}</div>
+                      <div className="text-xs text-[#94a3b8]">
+                        {a.managerEmail} · Assigned to{' '}
+                        <span className="text-[#e07a5f] font-mono">{a.locationCode}</span> (
+                        {a.locationName})
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busyKey === `revoke-${a.id}`}
+                      onClick={() => void handleRevokeAssignment(a.id)}
+                      className="p-2 rounded-lg text-[#94a3b8] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                      aria-label="Revoke assignment"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 5. FINANCIAL MANAGEMENT (NO Platform Commission Management) */}
+        {section === 'finance' && (
+          <div className="space-y-5">
+            <div className="grid sm:grid-cols-3 gap-4">
+              {(
+                [
+                  { id: 'cash', label: 'In Cash', cents: financeSummary.cashCents, tone: 'text-[#f28c6b]' },
+                  { id: 'online', label: 'Online Payment', cents: financeSummary.onlineCents, tone: 'text-[#e07a5f]' },
+                  { id: 'pending', label: 'Pending Payment', cents: financeSummary.pendingCents, tone: 'text-amber-400' },
+                ] as const
+              ).map((card) => {
+                const active = financeFilter === card.id;
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    onClick={() => setFinanceFilter(card.id)}
+                    aria-pressed={active}
+                    className={`slotix-panel rounded-xl bg-[#13151b] border p-4 text-left cursor-pointer transition-colors ${
+                      active ? 'border-[#e07a5f]/60' : 'border-[#262932] hover:border-[#2e323c]'
+                    }`}
+                  >
+                    <div className="text-xs text-[#94a3b8]">{card.label}</div>
+                    <div className={`font-mono text-2xl font-bold mt-1 tabular-nums ${card.tone}`}>
+                      {formatCurrency(card.cents)}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: 'All transactions' },
+                  { id: 'cash', label: 'In Cash' },
+                  { id: 'online', label: 'Online Payment' },
+                  { id: 'pending', label: 'Pending Payment' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFinanceFilter(tab.id)}
+                  className={`rounded-full border px-3 py-1.5 text-[11px] font-medium cursor-pointer transition-colors ${
+                    financeFilter === tab.id
+                      ? 'border-[#e07a5f]/50 bg-[#e07a5f]/10 text-[#e07a5f]'
+                      : 'border-[#262932] bg-[#13151b] text-[#94a3b8] hover:text-[#f8fafc]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="rounded-xl bg-[#13151b] border border-[#262932] overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[#262932] text-[#94a3b8]">
+                  <tr>
+                    <th className="py-3 px-4 font-medium">Provider Ref</th>
+                    <th className="py-3 px-4 font-medium">Facility / Booking</th>
+                    <th className="py-3 px-4 font-medium">Customer</th>
+                    <th className="py-3 px-4 font-medium">Method</th>
+                    <th className="py-3 px-4 font-medium">Status</th>
+                    <th className="py-3 px-4 font-medium text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#262932]/70">
+                  {filteredTransactions.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-[#94a3b8]">
+                        No payment records match this payment mode.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredTransactions.map((t) => (
+                      <tr key={t.id}>
+                        <td className="py-3 px-4 font-mono text-[#cbd5e1]">
+                          {t.providerReference}
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="text-white">{t.locationName}</div>
+                          <div className="font-mono text-[11px] text-[#94a3b8]">{t.bookingRef}</div>
+                        </td>
+                        <td className="py-3 px-4 text-[#94a3b8]">{t.customerEmail}</td>
+                        <td className="py-3 px-4">
+                          {t.paymentMode === 'cash' ? (
+                            <span className="inline-flex items-center rounded-full border border-[#e07a5f]/30 bg-[#e07a5f]/15 px-2 py-0.5 text-[10px] font-semibold text-[#f28c6b]">
+                              Cash
+                            </span>
+                          ) : t.paymentMode === 'online' ? (
+                            <span className="inline-flex items-center rounded-full border border-[#e07a5f]/30 bg-[#e07a5f]/10 px-2 py-0.5 text-[10px] font-semibold text-[#e07a5f]">
+                              Online
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-[#64748b]">—</span>
+                          )}
+                        </td>
+                        <td
+                          className={`py-3 px-4 capitalize font-medium ${
+                            t.status === 'verified'
+                              ? 'text-[#f28c6b]'
+                              : t.status === 'failed'
+                                ? 'text-rose-400'
+                                : t.status === 'refunded' || t.status === 'refund_pending' || t.status === 'pending'
+                                  ? 'text-amber-400'
+                                  : 'text-[#e07a5f]'
+                          }`}
+                        >
+                          {t.status === 'verified'
+                            ? 'Paid'
+                            : t.status === 'pending'
+                              ? 'Pending'
+                              : t.status === 'failed'
+                                ? 'Failed'
+                                : t.status.replace('_', ' ')}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-bold text-white tabular-nums">
+                          {formatCurrency(t.amountCents, t.currency)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* 5. REPORTS & ANALYTICS (admin only) */}
+        {section === 'reports' && (
+          <ReportsAnalyticsView
+            locations={locations.map((loc) => ({ id: loc.id, name: loc.name, code: loc.code }))}
+          />
+        )}
+
+        {/* 6. SETTINGS & PROFILE */}
+        {section === 'settings' && (
+          <div className="space-y-5">
+          <nav className="slotix-profile-tabs" aria-label="Admin settings sections">
+            {([
+              { id: 'profile', label: 'My Profile', icon: UserCog },
+              { id: 'password', label: 'Change Password', icon: KeyRound },
+              { id: 'upi', label: 'UPI & QR Settings', icon: QrCode },
+              { id: 'feedback', label: 'Feedback & Report', icon: Send },
+            ] as const).map((entry) => {
+              const Icon = entry.icon;
+              const active = settingsTab === entry.id;
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  onClick={() => React.startTransition(() => setSettingsTab(entry.id))}
+                  aria-pressed={active}
+                  className={`slotix-profile-tab ${active ? 'is-active' : ''}`}
+                >
+                  {active && (
+                    <motion.span
+                      layout
+                      layoutId="admin-settings-pill"
+                      transition={{ type: 'spring', stiffness: 420, damping: 34, mass: 0.8 }}
+                      className="slotix-subtab-pill"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{entry.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {settingsTab === 'upi' && (
+            <div className="slotix-tab-in max-w-xl">
+              <UpiSettingsForm />
+            </div>
+          )}
+
+          {settingsTab === 'profile' && (
+          <div className="slotix-tab-in grid items-start gap-5 lg:grid-cols-2">
+            <form
+              onSubmit={handleSaveProfile}
+              className="slotix-panel slotix-profile-card p-5 sm:p-6 space-y-4 text-xs h-fit"
+            >
+              <AdminSettingsHeading
+                icon={UserCog}
+                title="My Profile"
+                subtitle="These details appear on the admin console and in audit records."
+                badge="Admin account"
+                badgeIcon={ShieldCheck}
+              />
+              <AvatarEditor profile={profile} />
+              <label className="block space-y-1 text-[11px] text-[#94a3b8]">
+                <span>Full name</span>
+                <input
+                  required
+                  minLength={2}
+                  maxLength={100}
+                  value={profileForm.fullName}
+                  onChange={(e) => setProfileForm({ ...profileForm, fullName: e.target.value })}
+                  className={settingsInputClass}
+                />
+              </label>
+              <label className="block space-y-1 text-[11px] text-[#94a3b8]">
+                <span>Email</span>
+                <input
+                  readOnly
+                  value={profile?.email ?? ''}
+                  className={`${settingsInputClass} opacity-60 font-mono cursor-not-allowed`}
+                />
+              </label>
+              <label className="block space-y-1 text-[11px] text-[#94a3b8]">
+                <span>Phone</span>
+                <input
+                  maxLength={30}
+                  placeholder="+91 98765 43210"
+                  value={profileForm.phone}
+                  onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
+                  className={settingsInputClass}
+                />
+              </label>
+              <label className="block space-y-1 text-[11px] text-[#94a3b8]">
+                <span>Role</span>
+                <input
+                  readOnly
+                  value={profile?.role === 'admin' ? 'Admin' : (profile?.role ?? '')}
+                  className={`${settingsInputClass} opacity-60 cursor-not-allowed`}
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={busyKey === 'profile'}
+                className="w-full rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] disabled:bg-[#262932] disabled:text-[#64748b] py-2.5 text-xs font-bold text-[#090a0d] transition-colors cursor-pointer"
+              >
+                {busyKey === 'profile' ? 'Saving...' : 'Save profile'}
+              </button>
+            </form>
+          </div>
+          )}
+
+          {settingsTab === 'password' && (
+          <div className="slotix-tab-in grid items-start gap-5 lg:grid-cols-2">
+            <form
+              onSubmit={handleChangePassword}
+              className="slotix-panel slotix-profile-card p-5 sm:p-6 space-y-4 text-xs h-fit"
+            >
+              <AdminSettingsHeading
+                icon={KeyRound}
+                title="Change Password"
+                subtitle="Use at least 8 characters. You stay signed in after the change."
+                badge="Account security"
+                badgeIcon={ShieldCheck}
+              />
+              <label className="block space-y-1 text-[11px] text-[#94a3b8]">
+                <span>Current password</span>
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={passwordForm.currentPassword}
+                  onChange={(e) =>
+                    setPasswordForm({ ...passwordForm, currentPassword: e.target.value })
+                  }
+                  className={settingsInputClass}
+                />
+                <span className="block text-[11px] text-[#64748b]">
+                  Leave empty only if this account has no local password yet.
+                </span>
+              </label>
+              <label className="block space-y-1 text-[11px] text-[#94a3b8]">
+                <span>New password</span>
+                <input
+                  required
+                  minLength={8}
+                  maxLength={128}
+                  type="password"
+                  autoComplete="new-password"
+                  value={passwordForm.newPassword}
+                  onChange={(e) =>
+                    setPasswordForm({ ...passwordForm, newPassword: e.target.value })
+                  }
+                  className={settingsInputClass}
+                />
+              </label>
+              <label className="block space-y-1 text-[11px] text-[#94a3b8]">
+                <span>Confirm new password</span>
+                <input
+                  required
+                  minLength={8}
+                  maxLength={128}
+                  type="password"
+                  autoComplete="new-password"
+                  value={passwordForm.confirmPassword}
+                  onChange={(e) =>
+                    setPasswordForm({ ...passwordForm, confirmPassword: e.target.value })
+                  }
+                  className={settingsInputClass}
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={busyKey === 'password'}
+                className="w-full rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] disabled:bg-[#262932] disabled:text-[#64748b] py-2.5 text-xs font-bold text-[#090a0d] transition-colors cursor-pointer"
+              >
+                {busyKey === 'password' ? 'Updating...' : 'Update password'}
+              </button>
+            </form>
+          </div>
+          )}
+
+          {settingsTab === 'feedback' && (
+            <form
+              onSubmit={handleSendSuperAdminFeedback}
+              className="slotix-panel slotix-profile-card slotix-tab-in p-5 sm:p-6 space-y-4 text-xs h-fit"
+            >
+              <AdminSettingsHeading
+                icon={Send}
+                title="Feedback & Report to Super Admin"
+                subtitle="Send a report or feedback to the platform owner inbox. The Super Admin sees it in the owner console reports queue."
+                badge="Owner inbox"
+                badgeIcon={MapPin}
+              />
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block space-y-1 text-[11px] text-[#94a3b8]">
+                  <span>Category / Type</span>
+                  <select
+                    value={fbCategory}
+                    onChange={(e) => setFbCategory(e.target.value)}
+                    className={settingsInputClass}
+                  >
+                    <option value="platform_issue">Platform issue</option>
+                    <option value="payment_issue">Payment issue</option>
+                    <option value="facility_issue">Facility issue</option>
+                    <option value="account_issue">Account issue</option>
+                    <option value="other">Other feedback</option>
+                  </select>
+                </label>
+                <label className="block space-y-1 text-[11px] text-[#94a3b8]">
+                  <span>Priority</span>
+                  <select
+                    value={fbPriority}
+                    onChange={(e) => setFbPriority(e.target.value)}
+                    className={settingsInputClass}
+                  >
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                  </select>
+                </label>
+              </div>
+
+              <label className="block space-y-1 text-[11px] text-[#94a3b8]">
+                <span>Subject</span>
+                <input
+                  required
+                  minLength={3}
+                  maxLength={160}
+                  placeholder="Short summary of the report"
+                  value={fbSubject}
+                  onChange={(e) => setFbSubject(e.target.value)}
+                  className={settingsInputClass}
+                />
+              </label>
+
+              <label className="block space-y-1 text-[11px] text-[#94a3b8]">
+                <span>Description</span>
+                <textarea
+                  required
+                  minLength={10}
+                  maxLength={2000}
+                  rows={5}
+                  placeholder="Describe the issue or feedback in detail"
+                  value={fbDescription}
+                  onChange={(e) => setFbDescription(e.target.value)}
+                  className={`${settingsInputClass} resize-y`}
+                />
+              </label>
+
+              <button
+                type="submit"
+                disabled={busyKey === 'superadmin-feedback'}
+                className="w-full rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] disabled:bg-[#262932] disabled:text-[#64748b] py-2.5 text-xs font-bold text-[#090a0d] transition-colors cursor-pointer"
+              >
+                {busyKey === 'superadmin-feedback' ? 'Sending...' : 'Submit to Super Admin'}
+              </button>
+            </form>
+          )}
+          </div>
+        )}
+
+        {/* 7. CUSTOMER REPORTS & HELP REPORTS */}
+        {section === 'support' && (
+          <div className="rounded-xl bg-[#13151b] border border-[#262932] divide-y divide-[#262932]/80">
+            {supportReports.length === 0 ? (
+              <div className="p-8 text-center text-xs text-[#94a3b8]">
+                No customer reports or support tickets submitted yet.
+              </div>
+            ) : (
+              supportReports.map((r) => (
+                <div key={r.id} className="p-4 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="font-mono font-bold text-[#e07a5f]">{r.reportRef}</span>
+                        <span className="text-[#64748b]">·</span>
+                        <span className="capitalize text-amber-300">{r.priority} priority</span>
+                        <span className="text-[#64748b]">·</span>
+                        <span className="text-[#94a3b8]">{r.category.replace('_', ' ')}</span>
+                      </div>
+                      <div className="text-sm font-semibold text-white">{r.subject}</div>
+                      <p className="text-xs text-[#cbd5e1] leading-relaxed">{r.description}</p>
+                      <div className="text-[11px] text-[#64748b]">
+                        Submitted by {r.customerName} ({r.customerEmail}) ·{' '}
+                        {formatDateTime(r.createdAt)}
+                      </div>
+                    </div>
+
+                    <select
+                      disabled={busyKey === `sup-${r.id}`}
+                      value={r.status}
+                      onChange={(e) =>
+                        void handleUpdateSupportReport(
+                          r.id,
+                          e.target.value,
+                          resolutionDrafts[r.id] ||
+                            (e.target.value === 'resolved'
+                              ? 'Investigated and resolved by Slotix Ecosystem Admin.'
+                              : '')
+                        )
+                      }
+                      className="rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-1.5 text-xs text-white cursor-pointer"
+                    >
+                      <option value="open">Open</option>
+                      <option value="in_review">In Review</option>
+                      <option value="resolved">Resolved</option>
+                      <option value="closed">Closed</option>
+                    </select>
+                  </div>
+
+                  {/* Resolution Note Input */}
+                  <div className="flex items-center gap-2 pt-1">
+                    <input
+                      type="text"
+                      value={resolutionDrafts[r.id] ?? ''}
+                      onChange={(e) =>
+                        setResolutionDrafts((prev) => ({ ...prev, [r.id]: e.target.value }))
+                      }
+                      placeholder="Add admin resolution note..."
+                      className="flex-1 rounded-lg bg-[#13151b] border border-[#262932] px-3 py-1.5 text-xs text-[#cbd5e1] placeholder:text-[#64748b]"
+                    />
+                    <button
+                      type="button"
+                      disabled={busyKey === `sup-${r.id}`}
+                      onClick={() =>
+                        void handleUpdateSupportReport(
+                          r.id,
+                          r.status,
+                          resolutionDrafts[r.id] || ''
+                        )
+                      }
+                      className="rounded-lg border border-[#2e323c] hover:border-[#e07a5f]/70 px-3 py-1.5 text-xs font-medium text-[#e07a5f] cursor-pointer whitespace-nowrap"
+                    >
+                      Save Note
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+
+            {/* 8. CUSTOMER RATINGS & FEEDBACK */}
+            <div className="space-y-3 p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-semibold text-[#f8fafc]">
+                  Customer ratings &amp; feedback ({feedback.length})
+                </h3>
+                {feedback.length > 0 && (
+                  <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+                    ★ {
+                      Math.round(
+                        (feedback.reduce((sum, row) => sum + row.rating, 0) / feedback.length) * 10
+                      ) / 10
+                    }{' '}
+                    average
+                  </span>
+                )}
+              </div>
+              {feedback.length === 0 && (
+                <p className="text-xs text-[#94a3b8]">No customer ratings submitted yet.</p>
+              )}
+              {feedback.map((f) => (
+                  <div key={f.id} className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-amber-400">
+                        {'★'.repeat(f.rating)}
+                        {'☆'.repeat(5 - f.rating)}
+                      </span>
+                      <span className="text-xs text-[#cbd5e1]">{f.customerName}</span>
+                      <span className="text-xs text-[#94a3b8]">
+                        {f.locationName}
+                        {f.bookingRef ? ` · ${f.bookingRef}` : ''}
+                      </span>
+                      <span className="ml-auto text-[11px] text-[#94a3b8]">
+                        {formatDateTime(f.createdAt)}
+                      </span>
+                    </div>
+                    {f.comment && <p className="text-xs text-[#cbd5e1]">{f.comment}</p>}
+                  </div>
+                ))}
+            </div>
+          </div>
+        )}
+      </main>
+
+    </div>
+  );
+}

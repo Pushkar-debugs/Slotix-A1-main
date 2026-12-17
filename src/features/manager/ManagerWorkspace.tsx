@@ -1,0 +1,2424 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
+  AlertTriangle,
+  BarChart3,
+  Building2,
+  Camera,
+  CheckCircle2,
+  CreditCard,
+  FileText,
+  Grid3X3,
+  LayoutDashboard,
+  LifeBuoy,
+  LogIn,
+  LogOut,
+  Plus,
+  QrCode,
+  RefreshCw,
+  ShieldAlert,
+  Wrench,
+  Play,
+  Square,
+  X,
+  Edit,
+  Trash2,
+} from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { ApiError, apiRequest, getAuthHeaders } from '../../services/api';
+import { supabase } from '../../lib/supabase';
+import { PlateBadge } from '../../components/PlateBadge';
+import { useToast } from '../../components/Toast';
+import { DashboardSkeleton } from '../../components/ui/SlotixUI';
+import { CameraLivePreview } from './CameraLivePreview';
+import { RoiPlateStrip, type RoiDetection } from './RoiPlateStrip';
+import { useDemoSimulation } from '../../context/DemoSimulationContext';
+import { useAuth } from '../../context/AuthContext';
+import { CameraRecord, CctvEventRecord, LocationSummary, ParkingSlot, ParkingZone } from '../../types/slotix';
+import { formatDateTime, formatRelativeTime } from '../../utils/format';
+import { ManagerFeedbackPanel, ManagerTimePanel } from './ManagerOpsPanels';
+import { ManagerSettingsPanel } from './ManagerSettingsPanel';
+import { VideoInfoPanel } from './VideoInfoPanel';
+import {
+  ManagerAnalyticsSnapshot,
+  ManagerDashboardPanels,
+  ManagerOpsSnapshot,
+  ManagerOverstayRow,
+} from '../dashboards/ManagerDashboardPanels';
+
+export type ManagerSection = 'dashboard' | 'cctv' | 'time' | 'feedback' | 'settings';
+
+interface ManagerDashboardResponse {
+  locations: LocationSummary[];
+  summary: {
+    totalLocations: number;
+    totalSlots: number;
+    availableSlots: number;
+    occupiedSlots: number;
+    reservedSlots: number;
+    maintenanceSlots: number;
+    activeSessions: number;
+    todayRevenueCents: number;
+    totalVerifiedRevenueCents: number;
+    pendingCctvReviews: number;
+  };
+}
+
+interface ManagerWorkspaceProps {
+  activeSection?: ManagerSection;
+  onDataMutated: () => void;
+  onSelectSection?: (section: ManagerSection) => void;
+}
+
+interface WorkerCameraStatus {
+  cameraId: number;
+  state: string;
+  lastError: string;
+  online: boolean;
+  framesRead: number;
+  accepted: number;
+  reconnects: number;
+}
+
+interface WorkerInfo {
+  running: boolean;
+  restarts: number;
+  pid: number | null;
+}
+
+const INDIAN_PLATE_RE = /^[A-Z]{2}[0-9]{1,2}[A-Z]{1,3}[0-9]{4}$/;
+const BH_PLATE_RE = /^[0-9]{2}BH[0-9]{4}[A-Z]{1,2}$/;
+
+/** Reasons a plate read needs a manager check. Empty means the read is clean. */
+function plateWarnings(ev: CctvEventRecord): string[] {
+  const reasons: string[] = [];
+  const plate = (ev.plateText ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!plate) {
+    reasons.push('No plate text was read.');
+  } else {
+    if (plate.length < 8) {
+      reasons.push(`Partial / incomplete plate: only ${plate.length} characters read.`);
+    }
+    if (plate.length > 10) {
+      reasons.push(`Plate is too long: ${plate.length} characters.`);
+    }
+    if (!INDIAN_PLATE_RE.test(plate) && !BH_PLATE_RE.test(plate)) {
+      reasons.push('Non-standard Indian plate format (expected AA00AA0000 style).');
+    }
+  }
+  const confidence = ev.confidence ?? 0;
+  if (ev.reviewStatus !== 'confirmed' && confidence < 0.85) {
+    reasons.push(`Low OCR confidence: ${Math.round(confidence * 100)}% (below 85%).`);
+  }
+  if (ev.reviewStatus === 'pending' && reasons.length === 0) {
+    reasons.push('Flagged by the ANPR pipeline for manager review.');
+  }
+  return reasons;
+}
+
+/** True when the read is a clean, valid plate that belongs in the accurate list. */
+function isCleanPlate(ev: CctvEventRecord): boolean {
+  return ev.reviewStatus !== 'dismissed' && plateWarnings(ev).length === 0;
+}
+
+type BulkDeleteMode = 'first' | 'last' | 'range';
+
+/** One compact bulk-delete control: First N, Last N, or a 1-based index range. */
+function PlateBulkDeleteControl({
+  rows,
+  busy,
+  scopeLabel,
+  onDeleteIds,
+}: {
+  rows: CctvEventRecord[];
+  busy: boolean;
+  scopeLabel: string;
+  onDeleteIds: (ids: number[], scopeLabel: string) => void;
+}) {
+  const total = rows.length;
+  const [open, setOpen] = React.useState(false);
+  const [mode, setMode] = React.useState<BulkDeleteMode>('first');
+  const [firstCount, setFirstCount] = React.useState('100');
+  const [lastCount, setLastCount] = React.useState('100');
+  const [from, setFrom] = React.useState('1');
+  const [to, setTo] = React.useState('100');
+
+  const wholeNumber = (value: string, fallback: number) => {
+    const parsed = Number.parseInt(value, 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  };
+
+  let startIndex = 0;
+  let endIndex = 0;
+  if (total > 0) {
+    if (mode === 'first') {
+      endIndex = Math.min(total, wholeNumber(firstCount, 100));
+    } else if (mode === 'last') {
+      startIndex = total - Math.min(total, wholeNumber(lastCount, 100));
+      endIndex = total;
+    } else {
+      let start = Math.min(total, wholeNumber(from, 1));
+      let end = Math.min(total, wholeNumber(to, 1));
+      if (start > end) [start, end] = [end, start];
+      startIndex = start - 1;
+      endIndex = end;
+    }
+  }
+  const selectedIds = rows.slice(startIndex, endIndex).map((row) => row.id);
+  const count = selectedIds.length;
+  const rangeLabel =
+    mode === 'first'
+      ? `the first ${count}`
+      : mode === 'last'
+      ? `the last ${count}`
+      : `items ${startIndex + 1} to ${endIndex}`;
+
+  const execute = () => {
+    if (count === 0 || busy) return;
+    if (
+      !window.confirm(
+        `Delete ${rangeLabel} of ${total} plate detection${total === 1 ? '' : 's'} from ${scopeLabel}? (${count} item${count === 1 ? '' : 's'}). This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    onDeleteIds(selectedIds, scopeLabel);
+    setOpen(false);
+  };
+
+  return (
+    <div className="border-b border-[#262932] bg-[#090a0d]/50 px-4 py-2 text-[10px]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[#94a3b8]">
+          Delete one row with its Delete button, or bulk delete from this list.
+        </span>
+        <button
+          type="button"
+          onClick={() => setOpen((value) => !value)}
+          disabled={total === 0 || busy}
+          aria-expanded={open}
+          className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 px-2 py-1 font-semibold text-rose-300 hover:bg-rose-500/20 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Trash2 className="h-3 w-3" /> Bulk Delete {open ? '▴' : '▾'}
+        </button>
+      </div>
+      {open && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-[#262932] bg-[#13151b] p-2">
+          <label className="flex items-center gap-1 text-[#cbd5e1]">
+            Mode
+            <select
+              value={mode}
+              onChange={(e) => setMode(e.target.value as BulkDeleteMode)}
+              className="h-6 rounded border border-[#2e323c] bg-[#090a0d] px-1.5 text-[10px] text-[#f8fafc]"
+            >
+              <option value="first">First N</option>
+              <option value="last">Last N</option>
+              <option value="range">Range (From # to #)</option>
+            </select>
+          </label>
+          {mode === 'first' && (
+            <label className="flex items-center gap-1 text-[#cbd5e1]">
+              First N
+              <input
+                type="number"
+                min={1}
+                max={total}
+                value={firstCount}
+                onChange={(e) => setFirstCount(e.target.value)}
+                className="h-6 w-16 rounded border border-[#2e323c] bg-[#090a0d] px-1.5 text-[10px] text-[#f8fafc]"
+              />
+            </label>
+          )}
+          {mode === 'last' && (
+            <label className="flex items-center gap-1 text-[#cbd5e1]">
+              Last N
+              <input
+                type="number"
+                min={1}
+                max={total}
+                value={lastCount}
+                onChange={(e) => setLastCount(e.target.value)}
+                className="h-6 w-16 rounded border border-[#2e323c] bg-[#090a0d] px-1.5 text-[10px] text-[#f8fafc]"
+              />
+            </label>
+          )}
+          {mode === 'range' && (
+            <>
+              <label className="flex items-center gap-1 text-[#cbd5e1]">
+                From #
+                <input
+                  type="number"
+                  min={1}
+                  max={total}
+                  value={from}
+                  onChange={(e) => setFrom(e.target.value)}
+                  className="h-6 w-16 rounded border border-[#2e323c] bg-[#090a0d] px-1.5 text-[10px] text-[#f8fafc]"
+                />
+              </label>
+              <label className="flex items-center gap-1 text-[#cbd5e1]">
+                To #
+                <input
+                  type="number"
+                  min={1}
+                  max={total}
+                  value={to}
+                  onChange={(e) => setTo(e.target.value)}
+                  className="h-6 w-16 rounded border border-[#2e323c] bg-[#090a0d] px-1.5 text-[10px] text-[#f8fafc]"
+                />
+              </label>
+            </>
+          )}
+          <span className="font-mono text-amber-300">
+            {count > 0
+              ? `Will delete ${count} of ${total} item${total === 1 ? '' : 's'}`
+              : 'Nothing to delete'}
+          </span>
+          <button
+            type="button"
+            onClick={execute}
+            disabled={count === 0 || busy}
+            className="ml-auto inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/15 px-2 py-1 font-semibold text-rose-300 hover:bg-rose-500/25 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Trash2 className="h-3 w-3" /> {busy ? 'Deleting…' : `Delete ${count}`}
+          </button>
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            className="rounded border border-[#2e323c] bg-[#13151b] px-2 py-1 text-[#cbd5e1] hover:bg-[#262932] cursor-pointer"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** IN (entry) / OUT (exit) badge for one ANPR event. */
+function eventDirectionLabel(eventType?: string | null): { label: string; className: string } {
+  if (eventType === 'vehicle_entry') {
+    return {
+      label: 'IN',
+      className: 'border-[#e07a5f]/30 bg-[#e07a5f]/10 text-[#f28c6b]',
+    };
+  }
+  if (eventType === 'vehicle_exit') {
+    return {
+      label: 'OUT',
+      className: 'border-rose-500/30 bg-rose-500/10 text-rose-300',
+    };
+  }
+  return { label: 'READ', className: 'border-[#2e323c] bg-[#1a1e28] text-[#94a3b8]' };
+}
+
+/** Plain-language connection state for one camera. */
+function cameraConnectionState(
+  cam: { enabled: boolean },
+  worker?: WorkerCameraStatus,
+  workerInfo?: WorkerInfo | null
+): { label: string; tone: 'live' | 'connecting' | 'off'; detail: string } {
+  if (!cam.enabled) {
+    return { label: 'Disabled', tone: 'off', detail: 'Scanning is off for this camera.' };
+  }
+  if (!worker || !worker.online) {
+    if (workerInfo && !workerInfo.running) {
+      return {
+        label: 'Worker offline',
+        tone: 'off',
+        detail:
+          'The ANPR worker is not running. Click Restart Worker, or start .venv\\Scripts\\python.exe anpr_worker\\anpr_worker.py.',
+      };
+    }
+    if (workerInfo?.running) {
+      return {
+        label: 'Starting…',
+        tone: 'connecting',
+        detail: `The ANPR worker is running (PID ${workerInfo.pid ?? '—'}) and has not reported this camera yet.`,
+      };
+    }
+    return {
+      label: 'Connecting…',
+      tone: 'connecting',
+      detail: 'Waiting for the ANPR worker to report this camera.',
+    };
+  }
+  if (worker.state === 'streaming') {
+    return {
+      label: 'Scanning',
+      tone: 'live',
+      detail: `Connected · frames read: ${worker.framesRead} · plates saved: ${worker.accepted}`,
+    };
+  }
+  if (worker.state === 'reconnecting') {
+    return {
+      label: 'Connecting…',
+      tone: 'connecting',
+      detail: worker.lastError || 'Retrying the stream every 3 seconds.',
+    };
+  }
+  return {
+    label: 'Offline',
+    tone: 'off',
+    detail: worker.lastError || 'The worker is not streaming this camera.',
+  };
+}
+
+function CameraStatusPill({
+  cam,
+  worker,
+  workerInfo,
+}: {
+  cam: { enabled: boolean };
+  worker?: WorkerCameraStatus;
+  workerInfo?: WorkerInfo | null;
+}) {
+  const state = cameraConnectionState(cam, worker, workerInfo);
+  const toneClass =
+    state.tone === 'live'
+      ? 'text-[#f28c6b]'
+      : state.tone === 'connecting'
+        ? 'text-amber-400'
+        : 'text-[#94a3b8]';
+  const dotClass =
+    state.tone === 'live'
+      ? 'bg-[#f28c6b]'
+      : state.tone === 'connecting'
+        ? 'bg-amber-400 animate-pulse'
+        : 'bg-[#64748b]';
+  return (
+    <span
+      className={`inline-flex items-center gap-1 text-[10px] font-medium ${toneClass}`}
+      title={state.detail}
+    >
+      <span className={`w-1.5 h-1.5 rounded-full ${dotClass}`} />
+      {state.label}
+    </span>
+  );
+}
+
+export function ManagerWorkspace({
+  activeSection = 'dashboard',
+  onDataMutated,
+  onSelectSection,
+}: ManagerWorkspaceProps) {
+  const { notify } = useToast();
+  const {
+    enabled: demoEnabled,
+    detections: demoDetections,
+    latest: demoLatest,
+    metrics: demoMetrics,
+    setEnabled: setDemoEnabled,
+  } = useDemoSimulation();
+  const section: ManagerSection = activeSection;
+  const { assignedLocations: authAssignedLocations } = useAuth();
+  const [loading, setLoading] = useState(true);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  const [dashboard, setDashboard] = useState<ManagerDashboardResponse | null>(null);
+  const [opsSnapshot, setOpsSnapshot] = useState<ManagerOpsSnapshot | null>(null);
+  const [analyticsSnapshot, setAnalyticsSnapshot] = useState<ManagerAnalyticsSnapshot | null>(null);
+  const [selectedLocId, setSelectedLocId] = useState<number | null>(() => {
+    try {
+      const stored = Number(window.localStorage.getItem('slotix.active-facility') || '');
+      if (
+        Number.isInteger(stored) &&
+        authAssignedLocations.some((location) => location.locationId === stored)
+      ) {
+        return stored;
+      }
+    } catch {
+      // Storage unavailable (private mode).
+    }
+    return authAssignedLocations[0]?.locationId ?? null;
+  });
+  // Zones only feed the optional zone picker in the camera form.
+  const [zones, setZones] = useState<ParkingZone[]>([]);
+
+  // Camera / ANPR state
+  const [cameras, setCameras] = useState<CameraRecord[]>([]);
+  // Camera ids the manager stopped. Stored locally so a tab switch or reload
+  // keeps the preview stopped even before the server list is fetched again.
+  const [pausedCameraIds, setPausedCameraIds] = useState<number[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('slotix.paused-cameras');
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        return parsed.map(Number).filter((id) => Number.isInteger(id) && id > 0);
+      }
+    } catch {
+      // Storage unavailable or invalid.
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('slotix.paused-cameras', JSON.stringify(pausedCameraIds));
+    } catch {
+      // Storage unavailable (private mode).
+    }
+  }, [pausedCameraIds]);
+  const [cctvEvents, setCctvEvents] = useState<CctvEventRecord[]>([]);
+  const [cctvTotal, setCctvTotal] = useState(0);
+  const [workerCameras, setWorkerCameras] = useState<Record<number, WorkerCameraStatus>>({});
+  const [workerInfo, setWorkerInfo] = useState<WorkerInfo | null>(null);
+  const [cameraEvents, setCameraEvents] = useState<CctvEventRecord[]>([]);
+  const [cameraTotal, setCameraTotal] = useState(0);
+  const [editingEventId, setEditingEventId] = useState<number | null>(null);
+  const [plateDraft, setPlateDraft] = useState('');
+
+  // Camera CRUD form state. sourceType chooses RTSP camera vs uploaded-video camera.
+  const [showCameraForm, setShowCameraForm] = useState(false);
+  const [newCamera, setNewCamera] = useState<{
+    name: string;
+    rtspUrl: string;
+    username: string;
+    password: string;
+    locationId: string;
+    zoneId: string;
+    direction: 'entry' | 'exit' | 'both';
+    enabled: boolean;
+    sourceType: 'rtsp' | 'video';
+  }>({
+    name: '',
+    rtspUrl: '',
+    username: '',
+    password: '',
+    locationId: '',
+    zoneId: '',
+    direction: 'both',
+    enabled: true,
+    sourceType: 'rtsp',
+  });
+
+  // File picked in the Add Camera form, uploaded right after the camera is created.
+  const [newVideoFile, setNewVideoFile] = useState<File | null>(null);
+
+  const resetNewCamera = (sourceType: 'rtsp' | 'video') =>
+    setNewCamera({
+      name: '',
+      rtspUrl: '',
+      username: '',
+      password: '',
+      locationId: '',
+      zoneId: '',
+      direction: 'both',
+      enabled: true,
+      sourceType,
+    });
+
+  // Camera detail state
+  const [selectedCameraId, setSelectedCameraId] = useState<number | null>(null);
+
+  const [selectedCamera, setSelectedCamera] = useState<CameraRecord | null>(null);
+  const [latestFrameSuccess, setLatestFrameSuccess] = useState(false);
+  // Camera sign-in draft. The API never returns a stored password, so the
+  // password field starts empty and is only sent when the operator types one.
+  const [credUsername, setCredUsername] = useState('');
+  const [credPassword, setCredPassword] = useState('');
+
+  // Full camera edit form (name, source, credentials, direction, enabled).
+  const [editingCamera, setEditingCamera] = useState(false);
+  const [editVideoFile, setEditVideoFile] = useState<File | null>(null);
+  const [cameraEdit, setCameraEdit] = useState<{
+    name: string;
+    sourceType: 'rtsp' | 'video';
+    source: string;
+    username: string;
+    password: string;
+    direction: 'entry' | 'exit' | 'both';
+    enabled: boolean;
+  }>({
+    name: '',
+    sourceType: 'rtsp',
+    source: '',
+    username: '',
+    password: '',
+    direction: 'both',
+    enabled: true,
+  });
+
+  const loadDashboardAndAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const rangeTo = new Date();
+      const rangeFrom = new Date(rangeTo.getTime() - 29 * 24 * 60 * 60 * 1000);
+      const fromParam = rangeFrom.toISOString().slice(0, 10);
+      const toParam = rangeTo.toISOString().slice(0, 10);
+
+      const cameraQuery = selectedLocId ? `?locationId=${selectedLocId}` : '';
+      const eventQuery = selectedLocId
+        ? `?limit=100&locationId=${selectedLocId}`
+        : '?limit=100';
+      const [dash, camRes, evRes, overRes, anaRes] = await Promise.all([
+        apiRequest<ManagerDashboardResponse>('/api/manager/dashboard'),
+        apiRequest<{ cameras: CameraRecord[] }>(`/api/cameras${cameraQuery}`),
+        apiRequest<{ events: CctvEventRecord[]; total?: number }>(`/api/cctv-events${eventQuery}`),
+        apiRequest<{ overstays: ManagerOverstayRow[] }>('/api/manager/ops/overstay').catch(
+          () => null
+        ),
+        apiRequest<ManagerAnalyticsSnapshot>(
+          `/api/manager/ops/analytics?from=${fromParam}&to=${toParam}`
+        ).catch(() => null),
+      ]);
+
+      setDashboard(dash);
+      setCameras(camRes.cameras);
+      setCctvEvents(evRes.events);
+      setCctvTotal(evRes.total ?? evRes.events.length);
+      setAnalyticsSnapshot(anaRes);
+      setOpsSnapshot({ overstays: overRes?.overstays ?? [] });
+
+      if (dash.locations.length > 0) {
+        setSelectedLocId((prev) =>
+          prev && dash.locations.some((l) => l.id === prev) ? prev : dash.locations[0].id
+        );
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to load manager data.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [notify, selectedLocId]);
+
+  useEffect(() => {
+    void loadDashboardAndAll();
+  }, [loadDashboardAndAll]);
+
+  // Live worker + camera stream health, independent of which camera is open.
+  const refreshWorkerStatus = useCallback(async () => {
+    try {
+      const res = await apiRequest<{ cameras: WorkerCameraStatus[]; worker?: WorkerInfo }>(
+        '/api/anpr/worker/status'
+      );
+      const map: Record<number, WorkerCameraStatus> = {};
+      for (const row of res.cameras ?? []) map[row.cameraId] = row;
+      setWorkerCameras(map);
+      if (res.worker) setWorkerInfo(res.worker);
+    } catch {
+      // Keep the last known state on a temporary network error.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (section !== 'cctv') return;
+    void refreshWorkerStatus();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshWorkerStatus();
+    }, 5_000);
+    return () => window.clearInterval(timer);
+  }, [refreshWorkerStatus, section]);
+
+  // Keep the active facility inside this account's assigned facilities.
+  useEffect(() => {
+    const ids = authAssignedLocations.map((location) => location.locationId);
+    if (ids.length === 0) return;
+    setSelectedLocId((prev) => (prev && ids.includes(prev) ? prev : ids[0]));
+  }, [authAssignedLocations]);
+
+  useEffect(() => {
+    if (!selectedLocId) return;
+    try {
+      window.localStorage.setItem('slotix.active-facility', String(selectedLocId));
+    } catch {
+      // Storage unavailable (private mode).
+    }
+  }, [selectedLocId]);
+
+  // The Ctrl+K quick switcher can change the active facility from anywhere.
+  useEffect(() => {
+    const allowed = new Set(authAssignedLocations.map((location) => location.locationId));
+    const handler = (event: Event) => {
+      const locationId = Number((event as CustomEvent<{ locationId?: number }>).detail?.locationId);
+      if (Number.isInteger(locationId) && (allowed.size === 0 || allowed.has(locationId))) {
+        setSelectedLocId(locationId);
+      }
+    };
+    window.addEventListener('slotix:select-facility', handler);
+    return () => window.removeEventListener('slotix:select-facility', handler);
+  }, [authAssignedLocations]);
+
+  // Switching facility clears the open camera so another facility never stays open.
+  useEffect(() => {
+    setSelectedCameraId(null);
+    setSelectedCamera(null);
+    setEditingCamera(false);
+  }, [selectedLocId]);
+
+  // Load camera events when a camera is selected
+  useEffect(() => {
+    if (selectedCameraId) {
+      void apiRequest<{ events: CctvEventRecord[]; total?: number }>(
+        `/api/cctv-events?cameraId=${selectedCameraId}&limit=100`
+      )
+        .then((res) => {
+          setCameraEvents(res.events);
+          setCameraTotal(res.total ?? res.events.length);
+        })
+        .catch(() => {
+          setCameraEvents([]);
+          setCameraTotal(0);
+        });
+    } else {
+      setCameraEvents([]);
+      setCameraTotal(0);
+    }
+  }, [selectedCameraId]);
+
+  // True while at least one assigned camera is enabled for scanning, or the
+  // ANPR worker reports a live stream. Used to start the live plate poll.
+  const anyCameraScanning =
+    cameras.some((cam) => cam.enabled) ||
+    Object.values(workerCameras).some((worker) => worker.online && worker.state === 'streaming');
+
+  // Zone list for the camera form's optional zone picker.
+  useEffect(() => {
+    if (!selectedLocId) {
+      setZones([]);
+      return;
+    }
+    void apiRequest<{ zones: ParkingZone[] }>(`/api/manager/locations/${selectedLocId}/slots`)
+      .then((res) => setZones(res.zones))
+      .catch(() => setZones([]));
+  }, [selectedLocId]);
+
+  // Live plate poll (2 s): new reads from anpr_worker appear without a page
+  // refresh. Runs only while a camera is active/scanning; stops on unmount.
+  useEffect(() => {
+    if (!anyCameraScanning) return;
+    if (section !== 'dashboard' && section !== 'cctv') return;
+    const eventQuery = selectedLocId
+      ? `?limit=100&locationId=${selectedLocId}`
+      : '?limit=100';
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      void apiRequest<{ events: CctvEventRecord[]; total?: number }>(`/api/cctv-events${eventQuery}`)
+        .then((res) => {
+          setCctvEvents(res.events);
+          setCctvTotal(res.total ?? res.events.length);
+          window.dispatchEvent(new CustomEvent('slotix:telemetry-sync'));
+        })
+        .catch(() => undefined);
+      if (selectedCameraId) {
+        void apiRequest<{ events: CctvEventRecord[]; total?: number }>(
+          `/api/cctv-events?cameraId=${selectedCameraId}&limit=100`
+        )
+          .then((res) => {
+            setCameraEvents(res.events);
+            setCameraTotal(res.total ?? res.events.length);
+          })
+          .catch(() => undefined);
+      }
+    }, 2_000);
+    return () => window.clearInterval(timer);
+  }, [selectedCameraId, anyCameraScanning, selectedLocId, section]);
+
+  const handleSavePlate = async (eventId: number) => {
+    const normalized = plateDraft.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!normalized) {
+      notify('Enter a plate number before saving.', 'error');
+      return;
+    }
+    setBusyKey(`plate-${eventId}`);
+    try {
+      const res = await apiRequest<{ event?: { plateText?: string } }>(
+        `/api/cctv-events/${eventId}/plate`,
+        { method: 'PATCH', body: { plateText: normalized } }
+      );
+      const savedPlate = (res.event?.plateText || normalized).toUpperCase();
+      // Mark the edited plate as corrected + confirmed, so a clean Indian plate
+      // moves from Needs Review into All Recent Plate Detections at once.
+      const apply = (ev: CctvEventRecord): CctvEventRecord =>
+        ev.id === eventId
+          ? { ...ev, plateText: savedPlate, reviewStatus: 'confirmed' }
+          : ev;
+      setCctvEvents((prev) => prev.map(apply));
+      setCameraEvents((prev) => prev.map(apply));
+      setEditingEventId(null);
+      setPlateDraft('');
+      notify('Plate updated and warning cleared.', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to update the plate.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const isMissingEndpoint = (err: unknown): boolean =>
+    err instanceof ApiError &&
+    err.status === 404 &&
+    /api endpoint not found|not found/i.test(err.message);
+
+  /** Fallback delete path when an older backend lacks the delete route. */
+  const deleteEventDirect = async (id: number): Promise<void> => {
+    if (!supabase) throw new ApiError('Delete endpoint is not available on this server.', 404);
+    const { error } = await supabase.from('cctv_events').delete().eq('id', id);
+    if (error) throw new Error(error.message);
+  };
+
+  const deleteEventsDirect = async (ids: number[]): Promise<void> => {
+    if (!supabase) throw new ApiError('Bulk delete endpoint is not available on this server.', 404);
+    const { error } = await supabase.from('cctv_events').delete().in('id', ids);
+    if (error) throw new Error(error.message);
+  };
+
+  const handleDeleteEvent = async (ev: CctvEventRecord) => {
+    const key = `delete-event-${ev.id}`;
+    const previousCctv = cctvEvents;
+    const previousCamera = cameraEvents;
+    const previousCctvTotal = cctvTotal;
+    const previousCameraTotal = cameraTotal;
+    const wasInCameraList = cameraEvents.some((row) => row.id === ev.id);
+    setBusyKey(key);
+    setCctvEvents((prev) => prev.filter((row) => row.id !== ev.id));
+    setCameraEvents((prev) => prev.filter((row) => row.id !== ev.id));
+    setCctvTotal((prev) => Math.max(0, prev - 1));
+    if (wasInCameraList) setCameraTotal((prev) => Math.max(0, prev - 1));
+    if (editingEventId === ev.id) {
+      setEditingEventId(null);
+      setPlateDraft('');
+    }
+    try {
+      try {
+        await apiRequest(`/api/cctv-events/${ev.id}`, { method: 'DELETE' });
+      } catch (err) {
+        if (!isMissingEndpoint(err)) throw err;
+        // Older server builds may only expose the plate-detections alias.
+        try {
+          await apiRequest(`/api/plate-detections/${ev.id}`, { method: 'DELETE' });
+        } catch (aliasErr) {
+          if (!isMissingEndpoint(aliasErr)) throw aliasErr;
+          await deleteEventDirect(ev.id);
+        }
+      }
+      notify('Plate detection deleted.', 'success');
+    } catch (err) {
+      setCctvEvents(previousCctv);
+      setCameraEvents(previousCamera);
+      setCctvTotal(previousCctvTotal);
+      setCameraTotal(previousCameraTotal);
+      notify(err instanceof Error ? err.message : 'Unable to delete the detection.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleBulkDeleteEvents = async (ids: number[], scopeLabel: string) => {
+    const uniqueIds = Array.from(new Set(ids));
+    if (uniqueIds.length === 0) return;
+    const idSet = new Set(uniqueIds);
+    const previousCctv = cctvEvents;
+    const previousCamera = cameraEvents;
+    const previousCctvTotal = cctvTotal;
+    const previousCameraTotal = cameraTotal;
+    const removedFromCamera = cameraEvents.filter((row) => idSet.has(row.id)).length;
+    setBusyKey('bulk-delete-events');
+    setCctvEvents((prev) => prev.filter((row) => !idSet.has(row.id)));
+    setCameraEvents((prev) => prev.filter((row) => !idSet.has(row.id)));
+    setCctvTotal((prev) => Math.max(0, prev - uniqueIds.length));
+    if (removedFromCamera > 0) {
+      setCameraTotal((prev) => Math.max(0, prev - removedFromCamera));
+    }
+    if (editingEventId !== null && idSet.has(editingEventId)) {
+      setEditingEventId(null);
+      setPlateDraft('');
+    }
+    try {
+      let res: { ok?: boolean; deletedIds?: number[]; deniedIds?: number[] } | null = null;
+      try {
+        res = await apiRequest<{ ok?: boolean; deletedIds?: number[]; deniedIds?: number[] }>(
+          '/api/cctv-events/bulk-delete',
+          { method: 'POST', body: { ids: uniqueIds } }
+        );
+      } catch (err) {
+        if (!isMissingEndpoint(err)) throw err;
+        // Older server builds may only expose the plate-detections alias.
+        try {
+          res = await apiRequest<{ ok?: boolean; deletedIds?: number[]; deniedIds?: number[] }>(
+            '/api/plate-detections/bulk-delete',
+            { method: 'POST', body: { ids: uniqueIds } }
+          );
+        } catch (aliasErr) {
+          if (!isMissingEndpoint(aliasErr)) throw aliasErr;
+          await deleteEventsDirect(uniqueIds);
+        }
+      }
+      const denied = res?.deniedIds?.length ?? 0;
+      if (denied > 0) {
+        notify(
+          `${uniqueIds.length - denied} detection(s) deleted; ${denied} skipped (no access or already removed).`,
+          'success'
+        );
+      } else {
+        notify(
+          `${uniqueIds.length} detection${uniqueIds.length === 1 ? '' : 's'} deleted from ${scopeLabel}.`,
+          'success'
+        );
+      }
+    } catch (err) {
+      setCctvEvents(previousCctv);
+      setCameraEvents(previousCamera);
+      setCctvTotal(previousCctvTotal);
+      setCameraTotal(previousCameraTotal);
+      notify(err instanceof Error ? err.message : 'Unable to delete the selected detections.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  /** Stops or resumes both the browser preview and the worker scan for a camera. */
+  const handleSetCameraPaused = async (cameraId: number, paused: boolean) => {
+    setPausedCameraIds((prev) =>
+      paused ? (prev.includes(cameraId) ? prev : [...prev, cameraId]) : prev.filter((id) => id !== cameraId)
+    );
+    const applyEnabled = (enabled: boolean) => {
+      setCameras((prev) =>
+        prev.map((cam) => (cam.id === cameraId ? { ...cam, enabled, status: enabled ? 'enabled' : 'disabled' } : cam))
+      );
+      setSelectedCamera((prev) =>
+        prev && prev.id === cameraId
+          ? { ...prev, enabled, status: enabled ? 'enabled' : 'disabled' }
+          : prev
+      );
+    };
+    applyEnabled(!paused);
+    try {
+      const res = await apiRequest<{ camera?: CameraRecord }>(`/api/cameras/${cameraId}`, {
+        method: 'PATCH',
+        body: { enabled: !paused },
+      });
+      if (res.camera) applyEnabled(res.camera.enabled);
+      notify(
+        paused
+          ? 'Camera stopped. Preview and scanning stay paused until you start it again.'
+          : 'Camera resumed. Preview and scanning are starting.',
+        'success'
+      );
+    } catch (err) {
+      applyEnabled(paused);
+      setPausedCameraIds((prev) =>
+        paused ? prev.filter((id) => id !== cameraId) : prev.includes(cameraId) ? prev : [...prev, cameraId]
+      );
+      notify(err instanceof Error ? err.message : 'Unable to change the camera state.', 'error');
+    }
+  };
+
+  const isCameraPaused = (cam: { id: number; enabled: boolean }) =>
+    !cam.enabled || pausedCameraIds.includes(cam.id);
+
+  // Camera CRUD handlers
+  const handleCreateCamera = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusyKey('create-camera');
+    try {
+      const isVideo = newCamera.sourceType === 'video';
+      const source = newCamera.rtspUrl.trim();
+      const uploadVideo = isVideo && newVideoFile ? newVideoFile : null;
+      if (isVideo && !uploadVideo && !source) {
+        throw new Error('Enter a video file path or choose a video file to upload.');
+      }
+      if (uploadVideo && uploadVideo.size === 0) {
+        throw new Error('The selected video file is empty (0 B). Choose a real video file.');
+      }
+      const res = await apiRequest<{ camera: CameraRecord }>('/api/cameras', {
+        method: 'POST',
+        body: {
+          name: newCamera.name,
+          sourceType: newCamera.sourceType,
+          rtspUrl: uploadVideo ? undefined : source || undefined,
+          username: !isVideo ? newCamera.username.trim() || undefined : undefined,
+          password: !isVideo && newCamera.username.trim() ? newCamera.password : undefined,
+          locationId: Number(newCamera.locationId),
+          zoneId: newCamera.zoneId ? Number(newCamera.zoneId) : null,
+          direction: newCamera.direction,
+          enabled: newCamera.enabled,
+        },
+      });
+      if (uploadVideo) {
+        const headers = await getAuthHeaders();
+        const form = new FormData();
+        form.append('video', uploadVideo);
+        const upload = await fetch(`/api/cameras/${res.camera.id}/video`, {
+          method: 'POST',
+          headers,
+          body: form,
+        });
+        if (!upload.ok) {
+          const data = await upload.json().catch(() => null);
+          // Remove the just-created camera so an empty shell is never left behind.
+          await apiRequest(`/api/cameras/${res.camera.id}`, { method: 'DELETE' }).catch(
+            () => undefined
+          );
+          throw new Error(
+            (data && typeof data.error === 'string' && data.error) ||
+              `Video upload failed (${upload.status}). The camera was not created.`
+          );
+        }
+      }
+      notify(`Camera "${res.camera.name}" created and scanning started.`, 'success');
+      resetNewCamera('rtsp');
+      setNewVideoFile(null);
+      setShowCameraForm(false);
+      await loadDashboardAndAll();
+      onDataMutated();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to create camera.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const openCameraEdit = (cam: CameraRecord) => {
+    const isVideo = cam.sourceType === 'video';
+    setCameraEdit({
+      name: cam.name,
+      sourceType: isVideo ? 'video' : 'rtsp',
+      source: (isVideo ? cam.videoPath : cam.rtspUrl) || '',
+      username: cam.username || '',
+      password: '',
+      direction: (cam.direction as 'entry' | 'exit' | 'both') || 'both',
+      enabled: cam.enabled,
+    });
+    setEditVideoFile(null);
+    setEditingCamera(true);
+  };
+
+  const handleUpdateCamera = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCameraId) return;
+    setBusyKey('update-camera');
+    try {
+      const isVideo = cameraEdit.sourceType === 'video';
+      const previousSource = (
+        (selectedCamera?.sourceType === 'video' ? selectedCamera?.videoPath : selectedCamera?.rtspUrl) ||
+        ''
+      ).trim();
+      const source = cameraEdit.source.trim();
+      const sourceChanged = source !== previousSource;
+      if (editVideoFile && editVideoFile.size === 0) {
+        throw new Error('The selected video file is empty (0 B). Choose a real video file.');
+      }
+      if (isVideo && selectedCamera?.sourceType !== 'video' && !source && !editVideoFile) {
+        throw new Error('Enter a video file path or choose a video file to upload.');
+      }
+      let saved = (
+        await apiRequest<{ camera: CameraRecord }>(`/api/cameras/${selectedCameraId}`, {
+          method: 'PATCH',
+          body: {
+            name: cameraEdit.name,
+            sourceType: cameraEdit.sourceType,
+            ...(sourceChanged && source ? { rtspUrl: source } : {}),
+            username: isVideo ? '' : cameraEdit.username.trim(),
+            ...(!isVideo && cameraEdit.password ? { password: cameraEdit.password } : {}),
+            direction: cameraEdit.direction,
+            enabled: cameraEdit.enabled,
+          },
+        })
+      ).camera;
+      if (isVideo && editVideoFile) {
+        const headers = await getAuthHeaders();
+        const form = new FormData();
+        form.append('video', editVideoFile);
+        const upload = await fetch(`/api/cameras/${selectedCameraId}/video?replace=1`, {
+          method: 'POST',
+          headers,
+          body: form,
+        });
+        if (!upload.ok) {
+          const data = await upload.json().catch(() => null);
+          throw new Error(
+            (data && typeof data.error === 'string' && data.error) ||
+              `Video upload failed (${upload.status}).`
+          );
+        }
+        const fresh = await apiRequest<{ camera: CameraRecord }>(
+          `/api/cameras/${selectedCameraId}`
+        ).catch(() => null);
+        if (fresh) saved = fresh.camera;
+      }
+      setSelectedCamera(saved);
+      setCredUsername(saved.username || '');
+      setCredPassword('');
+      setEditingCamera(false);
+      setEditVideoFile(null);
+      notify('Camera updated.', 'success');
+      await loadDashboardAndAll();
+      onDataMutated();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to update camera.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  /** Saves the camera's RTSP sign-in (401-protected streams). */
+  const handleSaveCameraCredentials = async () => {
+    if (!selectedCameraId) return;
+    setBusyKey('save-camera-creds');
+    try {
+      const res = await apiRequest<{ camera: CameraRecord }>(`/api/cameras/${selectedCameraId}`, {
+        method: 'PATCH',
+        body: {
+          username: credUsername.trim(),
+          ...(credPassword ? { password: credPassword } : {}),
+        },
+      });
+      setSelectedCamera((prev) => (prev ? { ...prev, ...res.camera } : res.camera));
+      setCredPassword('');
+      notify('Camera sign-in saved. Test the stream to confirm the connection.', 'success');
+      await loadDashboardAndAll();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to save camera sign-in.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleDeleteCamera = async (cameraId: number) => {
+    if (!confirm('Delete this camera and stop its scanning?')) return;
+    setBusyKey(`delete-camera-${cameraId}`);
+    try {
+      await apiRequest(`/api/cameras/${cameraId}`, { method: 'DELETE' });
+      notify('Camera deleted.', 'success');
+      setSelectedCameraId(null);
+      setSelectedCamera(null);
+      await loadDashboardAndAll();
+      onDataMutated();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to delete camera.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleTestCameraStream = async (cameraId: number) => {
+    setBusyKey(`test-camera-${cameraId}`);
+    try {
+      const cam = cameras.find((row) => row.id === cameraId);
+      if (cam && isCameraPaused(cam)) {
+        await handleSetCameraPaused(cameraId, false);
+      }
+      await apiRequest(`/api/cameras/${cameraId}/test`, { method: 'POST' });
+      notify('RTSP stream test successful - frame captured.', 'success');
+      setLatestFrameSuccess(true);
+      setTimeout(() => setLatestFrameSuccess(false), 3000);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'RTSP stream test failed.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleAttachVideo = async (cameraId: number) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'video/*';
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      if (file.size === 0) {
+        notify('The selected video file is empty (0 B). Choose a real video file.', 'error');
+        return;
+      }
+      setBusyKey(`video-camera-${cameraId}`);
+      try {
+        const headers = await getAuthHeaders();
+        const form = new FormData();
+        form.append('video', file);
+        const res = await fetch(`/api/cameras/${cameraId}/video`, { method: 'POST', headers, body: form });
+        if (!res.ok) {
+          const data = await res.json().catch(() => null);
+          throw new Error((data && typeof data.error === 'string' && data.error) || `Upload failed (${res.status})`);
+        }
+        notify('Uploaded ANPR video attached. ANPR scanning will use it.', 'success');
+        await loadDashboardAndAll();
+        onDataMutated();
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Video upload failed.', 'error');
+      } finally {
+        setBusyKey(null);
+      }
+    };
+    input.click();
+  };
+
+  const handleDetachVideo = async (cameraId: number) => {
+    setBusyKey(`video-camera-${cameraId}`);
+    try {
+      await apiRequest(`/api/cameras/${cameraId}/video`, { method: 'DELETE' });
+                notify('Uploaded video removed.', 'success');
+      await loadDashboardAndAll();
+      onDataMutated();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to remove video.', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const sectionMeta: Record<ManagerSection, { label: string; icon: React.ComponentType<{ className?: string }> }> = {
+    dashboard: { label: 'Location Dashboard', icon: LayoutDashboard },
+    cctv: { label: 'RTSP Cameras & ANPR', icon: Camera },
+    time: { label: 'Time Monitoring', icon: AlertTriangle },
+    feedback: { label: 'Reports & Feedback', icon: LifeBuoy },
+    settings: { label: 'Settings & Profile', icon: Wrench },
+  };
+  const ActiveSectionIcon = sectionMeta[section].icon;
+
+  const locationChoices =
+    authAssignedLocations.length > 0
+      ? authAssignedLocations.map((location) => ({
+          id: location.locationId,
+          code: location.code,
+          name: location.name,
+        }))
+      : (dashboard?.locations || []).map((location) => ({
+          id: location.id,
+          code: location.code,
+          name: location.name,
+        }));
+
+  // Newest plate read per camera, so each camera card shows a live badge even
+  // when the detail drawer is closed. Built from the 2-second poll.
+  const latestPlateByCamera = new Map<
+    number,
+    { plate: string; at: string; fresh: boolean }
+  >();
+  for (const event of cctvEvents) {
+    const cameraId = Number(event.sourceCameraId);
+    if (!Number.isInteger(cameraId) || !event.plateText) continue;
+    if (latestPlateByCamera.has(cameraId)) continue;
+    latestPlateByCamera.set(cameraId, {
+      plate: event.plateText,
+      at: event.eventTimestamp,
+      fresh: Date.now() - new Date(event.eventTimestamp).getTime() < 30_000,
+    });
+  }
+
+  // Accurate/clean plates stay in All Recent Plate Detections. Half, malformed
+  // and low-confidence reads are grouped under Needs Review until corrected.
+  const cleanEvents: CctvEventRecord[] = [];
+  const reviewEvents: CctvEventRecord[] = [];
+  for (const ev of cctvEvents) {
+    if (isCleanPlate(ev)) cleanEvents.push(ev);
+    else reviewEvents.push(ev);
+  }
+
+  // Selected camera first, so its ROI strip shows only that stream's reads.
+  const roiEvents = selectedCameraId ? cameraEvents : cctvEvents;
+
+  // Demo reads lead the ROI strip so a rehearsal never shows an empty feed.
+  const roiDetections: RoiDetection[] = [
+    ...demoDetections.map<RoiDetection>((row) => ({
+      id: row.id,
+      plateText: row.plateText,
+      confidence: row.confidence,
+      timestamp: row.timestamp,
+      cameraName: row.cameraName,
+      cropEventId: null,
+    })),
+    ...roiEvents
+      .filter((event) => Boolean(event.plateText))
+      .slice(0, 12)
+      .map<RoiDetection>((event) => ({
+        id: `event-${event.id}`,
+        plateText: event.plateText ?? '',
+        confidence: event.confidence ?? 0,
+        timestamp: event.eventTimestamp,
+        cameraName: event.cameraName ?? event.sourceCameraId,
+        cropEventId: event.id,
+      })),
+  ];
+
+  return (
+    <div key={section} className="flex-1 flex flex-col min-h-[calc(100vh-57px)] bg-transparent slotix-page-in">
+      {/* Main Panel */}
+      <main className="flex-1 w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5">
+              <ActiveSectionIcon className="w-5 h-5 text-[#e07a5f] shrink-0" />
+              <h1 className="text-xl lg:text-2xl font-bold text-[#f8fafc] truncate">
+                {sectionMeta[section].label}
+              </h1>
+            </div>
+            <p className="text-xs text-[#94a3b8] mt-1">
+              Scoped strictly to your {locationChoices.length} assigned parking{' '}
+              {locationChoices.length === 1 ? 'facility' : 'facilities'}
+              {locationChoices.length > 0 && (
+                <span className="ml-2 font-mono text-[#e07a5f]">
+                  ({locationChoices.map((l) => l.code).join(' · ')})
+                </span>
+              )}
+            </p>
+          </div>
+          {/* Ops panels own their own data load, so only one refresh control is shown. */}
+          {!['time', 'feedback', 'settings'].includes(section) && (
+            <button
+              type="button"
+              onClick={() => void loadDashboardAndAll()}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2e323c] bg-[#13151b] hover:border-[#3a3f4b] px-3 py-2 text-xs font-medium text-[#cbd5e1] cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-[#e07a5f]' : ''}`} />
+              Refresh
+            </button>
+          )}
+        </div>
+
+        {/* 1. LOCATION DASHBOARD */}
+        {section === 'dashboard' && !dashboard && loading && <DashboardSkeleton />}
+
+        {section === 'dashboard' && dashboard && (
+          <ManagerDashboardPanels
+            summary={dashboard.summary}
+            locations={dashboard.locations}
+            ops={opsSnapshot}
+            analytics={analyticsSnapshot}
+            camerasCount={cameras.length}
+            liveEvents={cctvEvents}
+            onSelectSection={(next) => onSelectSection?.(next)}
+          />
+        )}
+
+        {/* 4. RTSP CAMERAS & ANPR */}
+        {section === 'cctv' && (
+          <div className="space-y-5">
+            {/* Camera List + CRUD */}
+            <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(340px,0.6fr)] xl:items-start">
+              {/* Camera List */}
+              <div className="min-w-0 space-y-4 xl:order-2">
+                {selectedCamera &&
+                  selectedCamera.sourceType === 'video' &&
+                  selectedCamera.videoOriginalName && <VideoInfoPanel cameraId={selectedCamera.id} />}
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-white flex items-center gap-1.5">
+                    <Camera className="w-4 h-4 text-[#e07a5f]" />
+                    RTSP Cameras ({cameras.length})
+                  </h2>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      title="Restart the local ANPR worker and clear its plate cooldowns"
+                      onClick={() => {
+                        void apiRequest<{ ok: boolean }>('/api/anpr/worker/restart', { method: 'POST' })
+                          .then(() =>
+                            notify('ANPR worker restarted. It rescans every camera now.', 'success')
+                          )
+                          .catch((err: unknown) =>
+                            notify(
+                              err instanceof Error ? err.message : 'Unable to restart the ANPR worker.',
+                              'error'
+                            )
+                          );
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#2e323c] bg-[#13151b] hover:border-[#e07a5f] px-3 py-1.5 text-xs font-semibold text-[#cbd5e1] cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Restart Worker
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowCameraForm(true);
+                        resetNewCamera('rtsp');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] px-3 py-1.5 text-xs font-bold text-[#090a0d] cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add RTSP Camera
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowCameraForm(true);
+                        resetNewCamera('video');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#2e323c] bg-[#13151b] hover:border-[#e07a5f] px-3 py-1.5 text-xs font-semibold text-[#cbd5e1] cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      Add Uploaded Video Camera
+                    </button>
+                  </div>
+                </div>
+
+                {/* Add Camera Form */}
+                {showCameraForm && (
+                  <form onSubmit={handleCreateCamera} className="rounded-xl bg-[#13151b] border border-[#262932] p-4 space-y-3">
+                    <h3 className="text-xs font-semibold text-[#f8fafc]">
+                      Add {newCamera.sourceType === 'video' ? 'Video' : 'RTSP'} Camera
+                    </h3>
+                    <div className="flex gap-2">
+                      {(['rtsp', 'video'] as const).map((type) => (
+                        <button
+                          key={type}
+                          type="button"
+                          onClick={() =>
+                            setNewCamera({ ...newCamera, sourceType: type, rtspUrl: '' })
+                          }
+                          className={`rounded-lg border px-3 py-1.5 text-[11px] font-semibold cursor-pointer ${
+                            newCamera.sourceType === type
+                              ? 'border-[#e07a5f] bg-[#e07a5f]/10 text-[#e07a5f]'
+                              : 'border-[#2e323c] bg-[#13151b] text-[#94a3b8]'
+                          }`}
+                        >
+                          {type === 'rtsp' ? 'RTSP URL + sign-in' : 'Video file path / upload'}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid gap-3">
+                      <div className="grid grid-cols-2 gap-3">
+                        <label className="space-y-1">
+                          <span className="text-[11px] text-[#94a3b8]">Camera Name</span>
+                          <input
+                            type="text"
+                            value={newCamera.name}
+                            onChange={(e) => setNewCamera({ ...newCamera, name: e.target.value })}
+                            placeholder="Entry Gate Camera"
+                            className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-xs text-[#f8fafc] placeholder:text-[#64748b]"
+                            required
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-[11px] text-[#94a3b8]">Location</span>
+                          <select
+                            value={newCamera.locationId}
+                            onChange={(e) => setNewCamera({ ...newCamera, locationId: e.target.value })}
+                            className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-xs text-[#f8fafc]"
+                          >
+                            <option value="">Select location...</option>
+                            {locationChoices.map((loc) => (
+                              <option key={loc.id} value={loc.id}>
+                                {loc.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                      <label className="space-y-1">
+                        <span className="text-[11px] text-[#94a3b8]">
+                          {newCamera.sourceType === 'video'
+                            ? 'Video file path or webcam'
+                            : 'RTSP URL'}
+                        </span>
+                        <input
+                          type="text"
+                          value={newCamera.rtspUrl}
+                          onChange={(e) => setNewCamera({ ...newCamera, rtspUrl: e.target.value })}
+                          placeholder={
+                            newCamera.sourceType === 'video'
+                              ? 'C:\\path\\to\\your-video.mp4  ·  0'
+                              : 'rtsp://192.168.1.100:8554/live'
+                          }
+                          className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-xs text-[#f8fafc] placeholder:text-[#64748b] font-mono"
+                          required={newCamera.sourceType === 'rtsp' || !newVideoFile}
+                        />
+                        <p className="text-[10px] text-[#64748b]">
+                          {newCamera.sourceType === 'video'
+                            ? 'Enter a local video path (quotes are removed) or choose a video file below. The worker loops the video for plate scanning.'
+                            : 'Enter the RTSP address. You can add the sign-in below, or put user:pass@ inside the URL.'}
+                        </p>
+                      </label>
+                      {newCamera.sourceType === 'video' && (
+                        <label className="space-y-1">
+                          <span className="text-[11px] text-[#94a3b8]">Or upload a video file</span>
+                          <input
+                            type="file"
+                            accept="video/*,.mp4,.mov,.mkv,.avi,.webm,.m4v"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0] ?? null;
+                              if (file && file.size === 0) {
+                                notify(
+                                  'The selected video file is empty (0 B). Choose a real video file.',
+                                  'error'
+                                );
+                                e.target.value = '';
+                                setNewVideoFile(null);
+                                return;
+                              }
+                              setNewVideoFile(file);
+                            }}
+                            className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-xs text-[#f8fafc]"
+                          />
+                          {newVideoFile && (
+                            <p className="text-[10px] text-[#e07a5f]">{newVideoFile.name}</p>
+                          )}
+                        </label>
+                      )}
+                      {newCamera.sourceType === 'rtsp' && (
+                        <div className="grid grid-cols-2 gap-3">
+                          <label className="space-y-1">
+                            <span className="text-[11px] text-[#94a3b8]">Camera username</span>
+                            <input
+                              type="text"
+                              value={newCamera.username}
+                              onChange={(e) => setNewCamera({ ...newCamera, username: e.target.value })}
+                              placeholder="(only if the stream asks for a sign-in)"
+                              autoComplete="off"
+                              className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-xs text-[#f8fafc] placeholder:text-[#64748b]"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="text-[11px] text-[#94a3b8]">Camera password</span>
+                            <input
+                              type="password"
+                              value={newCamera.password}
+                              onChange={(e) => setNewCamera({ ...newCamera, password: e.target.value })}
+                              placeholder="Shown in the IP Camera app"
+                              autoComplete="new-password"
+                              className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-xs text-[#f8fafc] placeholder:text-[#64748b]"
+                            />
+                          </label>
+                        </div>
+                      )}
+                      <label className="space-y-1">
+                        <span className="text-[11px] text-[#94a3b8]">Zone (Optional)</span>
+                        <select
+                          value={newCamera.zoneId}
+                          onChange={(e) => setNewCamera({ ...newCamera, zoneId: e.target.value })}
+                          className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-xs text-[#f8fafc]"
+                        >
+                          <option value="">No zone</option>
+                          {zones.map((zone) => (
+                            <option key={zone.id} value={zone.id}>
+                              {zone.name} · {zone.floor}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[11px] text-[#94a3b8]">Detection direction</span>
+                        <select
+                          value={newCamera.direction}
+                          onChange={(e) =>
+                            setNewCamera({
+                              ...newCamera,
+                              direction: e.target.value as 'entry' | 'exit' | 'both',
+                            })
+                          }
+                          className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-xs text-[#f8fafc]"
+                        >
+                          <option value="both">Both (plate read only)</option>
+                          <option value="entry">Entry camera — opens sessions</option>
+                          <option value="exit">Exit camera — closes sessions</option>
+                        </select>
+                        <p className="text-[10px] text-[#64748b]">
+                          Automatic entry/exit requires a single-direction camera. A bidirectional
+                          camera records plate reads for operator review instead of guessing movement.
+                        </p>
+                      </label>
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={newCamera.enabled}
+                          onChange={(e) => setNewCamera({ ...newCamera, enabled: e.target.checked })}
+                          className="rounded border-[#2e323c] bg-[#13151b] text-[#e07a5f]"
+                        />
+                        <span className="text-[11px] text-[#94a3b8]">Enable scanning (start immediately)</span>
+                      </label>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="submit"
+                        disabled={busyKey === 'create-camera'}
+                        className="rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] px-4 py-2 text-xs font-bold text-[#090a0d] cursor-pointer disabled:opacity-50"
+                      >
+                        {busyKey === 'create-camera' ? 'Creating...' : 'Create Camera'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowCameraForm(false)}
+                        className="rounded-lg bg-[#262932] hover:bg-[#2e323c] px-4 py-2 text-xs font-medium text-[#cbd5e1] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* Camera Cards */}
+                {cameras.length === 0 ? (
+                  <div className="rounded-xl bg-[#13151b] border border-[#262932] p-8 text-center text-xs text-[#94a3b8]">
+                    No RTSP cameras configured. Add a camera to start ANPR plate scanning.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#262932]/80">
+                    {cameras.map((cam) => (
+                      <div
+                        key={cam.id}
+                        className="rounded-xl bg-[#13151b] border border-[#262932] p-4 hover:border-[#3a3f4b] cursor-pointer"
+                        onClick={() => {
+                          setSelectedCameraId(cam.id);
+                          setSelectedCamera(cam);
+                          setCredUsername(cam.username || '');
+                          setCredPassword('');
+                          setEditingCamera(false);
+                          setEditVideoFile(null);
+                          setLatestFrameSuccess(false);
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span className="font-medium text-[#cbd5e1] truncate">{cam.name}</span>
+                              <CameraStatusPill
+                                cam={cam}
+                                worker={workerCameras[cam.id]}
+                                workerInfo={workerInfo}
+                              />
+                              {(() => {
+                                const lastPlate = latestPlateByCamera.get(cam.id);
+                                if (!lastPlate) return null;
+                                return (
+                                  <PlateBadge
+                                    plate={lastPlate.plate}
+                                    fresh={lastPlate.fresh}
+                                    size="sm"
+                                    showCopy={false}
+                                    meta={formatRelativeTime(lastPlate.at)}
+                                    className="shrink-0"
+                                  />
+                                );
+                              })()}
+                              <span className="rounded border border-[#2e323c] bg-[#13151b] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[#94a3b8]">
+                                {cam.direction || 'both'}
+                              </span>
+                            </div>
+                            <div className="font-mono text-[10px] text-[#64748b] mt-0.5 truncate">
+                              {cam.sourceType === 'video'
+                                ? `VIDEO: ${cam.videoOriginalName || cam.videoPath || 'uploaded video'}`
+                                : cam.rtspUrl}
+                            </div>
+                            <div className="text-[10px] text-[#64748b] mt-0.5">
+                              {cam.locationName} {cam.zoneName ? `· ${cam.zoneName}` : ''}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleSetCameraPaused(cam.id, !isCameraPaused(cam));
+                              }}
+                              className="inline-flex items-center gap-1 rounded border border-[#2e323c] bg-[#13151b] hover:border-[#e07a5f] px-2 py-1 text-[10px] text-[#cbd5e1] cursor-pointer"
+                              title={isCameraPaused(cam) ? 'Start camera preview and scanning' : 'Stop camera preview and scanning'}
+                            >
+                              {isCameraPaused(cam) ? <Play className="w-3 h-3" /> : <Square className="w-3 h-3" />}
+                              {isCameraPaused(cam) ? 'Start' : 'Stop'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleTestCameraStream(cam.id);
+                              }}
+                              disabled={busyKey === `test-camera-${cam.id}`}
+                              className="inline-flex items-center gap-1 rounded border border-[#2e323c] bg-[#13151b] hover:border-[#e07a5f] px-2 py-1 text-[10px] text-[#cbd5e1] cursor-pointer disabled:opacity-50"
+                              title="Test stream"
+                            >
+                              <Play className="w-3 h-3" />
+                              Test
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (cam.hasVideo || cam.sourceType === 'video') handleDetachVideo(cam.id);
+                                else handleAttachVideo(cam.id);
+                              }}
+                              disabled={busyKey === `video-camera-${cam.id}`}
+                              className="inline-flex items-center gap-1 rounded border border-[#2e323c] bg-[#13151b] hover:border-[#e07a5f] px-2 py-1 text-[10px] text-[#cbd5e1] cursor-pointer disabled:opacity-50"
+                              title={cam.hasVideo || cam.sourceType === 'video' ? 'Remove uploaded video' : 'Upload an ANPR video'}
+                            >
+                              <Plus className="w-3 h-3" />
+                              {cam.hasVideo || cam.sourceType === 'video' ? 'Video' : 'Add video'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteCamera(cam.id);
+                              }}
+                              disabled={busyKey === `delete-camera-${cam.id}`}
+                              className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-1 text-[10px] text-rose-400 cursor-pointer disabled:opacity-50"
+                              title="Delete camera"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Camera Detail / Recent Scans */}
+              <div className="min-w-0 space-y-4 xl:order-1">
+                {selectedCamera ? (
+                  <div className="space-y-4">
+                    <div className="rounded-xl border border-white/[0.07] bg-[#13151b] p-4 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-sm font-semibold text-white flex items-center gap-1.5">
+                          <Camera className="w-4 h-4 text-[#e07a5f]" />
+                          {selectedCamera.name}
+                        </h3>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openCameraEdit(selectedCamera)}
+                            className="inline-flex items-center gap-1 rounded border border-[#2e323c] bg-[#13151b] hover:border-[#e07a5f] px-2 py-1 text-[10px] text-[#cbd5e1] cursor-pointer"
+                          >
+                            <Edit className="w-3 h-3" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedCameraId(null)}
+                            className="inline-flex items-center gap-1 rounded border border-[#2e323c] bg-[#13151b] hover:border-[#3a3f4b] px-2 py-1 text-[10px] text-[#cbd5e1] cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                            Close
+                          </button>
+                        </div>
+                      </div>
+
+                      {editingCamera && (
+                        <form
+                          onSubmit={handleUpdateCamera}
+                          className="rounded-lg border border-[#262932] bg-[#090a0d]/60 p-3 space-y-2"
+                        >
+                          <div className="grid grid-cols-2 gap-2">
+                            <label className="space-y-1">
+                              <span className="text-[10px] text-[#94a3b8]">Camera name</span>
+                              <input
+                                type="text"
+                                value={cameraEdit.name}
+                                onChange={(e) => setCameraEdit({ ...cameraEdit, name: e.target.value })}
+                                minLength={2}
+                                required
+                                className="w-full rounded-lg bg-[#090a0d] border border-[#2e323c] px-2.5 py-1.5 text-[11px] text-[#f8fafc]"
+                              />
+                            </label>
+                            <label className="space-y-1">
+                              <span className="text-[10px] text-[#94a3b8]">Source type</span>
+                              <select
+                                value={cameraEdit.sourceType}
+                                onChange={(e) =>
+                                  setCameraEdit({
+                                    ...cameraEdit,
+                                    sourceType: e.target.value as 'rtsp' | 'video',
+                                    source: '',
+                                  })
+                                }
+                                className="w-full rounded-lg bg-[#090a0d] border border-[#2e323c] px-2.5 py-1.5 text-[11px] text-[#f8fafc]"
+                              >
+                                <option value="rtsp">RTSP stream</option>
+                                <option value="video">Video file / uploaded video</option>
+                              </select>
+                            </label>
+                          </div>
+                          <label className="block space-y-1">
+                            <span className="text-[10px] text-[#94a3b8]">
+                              {cameraEdit.sourceType === 'video'
+                                ? 'Video file path or webcam (leave blank to keep current video)'
+                                : 'RTSP URL'}
+                            </span>
+                            <input
+                              type="text"
+                              value={cameraEdit.source}
+                              onChange={(e) => setCameraEdit({ ...cameraEdit, source: e.target.value })}
+                              placeholder={
+                                cameraEdit.sourceType === 'video'
+                                  ? 'C:\\path\\to\\your-video.mp4  ·  0'
+                                  : 'rtsp://192.168.1.100:8554/live'
+                              }
+                              className="w-full rounded-lg bg-[#090a0d] border border-[#2e323c] px-2.5 py-1.5 text-[11px] text-[#f8fafc] font-mono"
+                            />
+                          </label>
+                          {cameraEdit.sourceType === 'rtsp' ? (
+                            <div className="grid grid-cols-2 gap-2">
+                              <input
+                                type="text"
+                                value={cameraEdit.username}
+                                onChange={(e) => setCameraEdit({ ...cameraEdit, username: e.target.value })}
+                                placeholder="Username"
+                                autoComplete="off"
+                                aria-label="Edit camera username"
+                                className="rounded-lg bg-[#090a0d] border border-[#2e323c] px-2.5 py-1.5 text-[11px] text-[#f8fafc] placeholder:text-[#64748b]"
+                              />
+                              <input
+                                type="password"
+                                value={cameraEdit.password}
+                                onChange={(e) => setCameraEdit({ ...cameraEdit, password: e.target.value })}
+                                placeholder="Password (leave blank to keep)"
+                                autoComplete="new-password"
+                                aria-label="Edit camera password"
+                                className="rounded-lg bg-[#090a0d] border border-[#2e323c] px-2.5 py-1.5 text-[11px] text-[#f8fafc] placeholder:text-[#64748b]"
+                              />
+                            </div>
+                          ) : (
+                            <label className="block space-y-1">
+                              <span className="text-[10px] text-[#94a3b8]">Upload / replace video file</span>
+                              <input
+                                type="file"
+                                accept="video/*,.mp4,.mov,.mkv,.avi,.webm,.m4v"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0] ?? null;
+                                  if (file && file.size === 0) {
+                                    notify(
+                                      'The selected video file is empty (0 B). Choose a real video file.',
+                                      'error'
+                                    );
+                                    e.target.value = '';
+                                    setEditVideoFile(null);
+                                    return;
+                                  }
+                                  setEditVideoFile(file);
+                                }}
+                                className="w-full rounded-lg bg-[#090a0d] border border-[#2e323c] px-2.5 py-1.5 text-[11px] text-[#f8fafc]"
+                              />
+                              {editVideoFile && (
+                                <span className="block text-[10px] text-[#e07a5f]">{editVideoFile.name}</span>
+                              )}
+                            </label>
+                          )}
+                          <div className="grid grid-cols-2 gap-2">
+                            <label className="space-y-1">
+                              <span className="text-[10px] text-[#94a3b8]">Detection direction</span>
+                              <select
+                                value={cameraEdit.direction}
+                                onChange={(e) =>
+                                  setCameraEdit({
+                                    ...cameraEdit,
+                                    direction: e.target.value as 'entry' | 'exit' | 'both',
+                                  })
+                                }
+                                className="w-full rounded-lg bg-[#090a0d] border border-[#2e323c] px-2.5 py-1.5 text-[11px] text-[#f8fafc]"
+                              >
+                                <option value="both">Both (plate read)</option>
+                                <option value="entry">Entry (IN)</option>
+                                <option value="exit">Exit (OUT)</option>
+                              </select>
+                            </label>
+                            <label className="flex items-center gap-2 self-end pb-1.5">
+                              <input
+                                type="checkbox"
+                                checked={cameraEdit.enabled}
+                                onChange={(e) => setCameraEdit({ ...cameraEdit, enabled: e.target.checked })}
+                                className="rounded border-[#2e323c] bg-[#090a0d] text-[#e07a5f]"
+                              />
+                              <span className="text-[11px] text-[#94a3b8]">Enable scanning</span>
+                            </label>
+                          </div>
+                          <div className="flex gap-2">
+                            <button
+                              type="submit"
+                              disabled={busyKey === 'update-camera'}
+                              className="rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] px-3 py-1.5 text-[11px] font-bold text-[#090a0d] cursor-pointer disabled:opacity-50"
+                            >
+                              {busyKey === 'update-camera' ? 'Saving…' : 'Save changes'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingCamera(false);
+                                setEditVideoFile(null);
+                              }}
+                              className="rounded-lg bg-[#262932] hover:bg-[#2e323c] px-3 py-1.5 text-[11px] font-medium text-[#cbd5e1] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      )}
+
+                      <CameraLivePreview
+                        cameraId={selectedCamera.id}
+                        cameraName={selectedCamera.name}
+                        enabled={selectedCamera.enabled}
+                        paused={isCameraPaused(selectedCamera)}
+                        onPause={() => handleSetCameraPaused(selectedCamera.id, true)}
+                        onResume={() => handleSetCameraPaused(selectedCamera.id, false)}
+                        demo={{
+                          active: demoEnabled,
+                          plate: demoLatest?.plateText ?? null,
+                          confidence: demoLatest?.confidence ?? null,
+                          fps: demoMetrics.fps,
+                          latencyMs: demoMetrics.latencyMs,
+                          sync: demoMetrics.sync,
+                        }}
+                        onEnableDemo={() => setDemoEnabled(true)}
+                      />
+
+                      {/* ROI crops sit directly under the optical viewport. */}
+                      <RoiPlateStrip detections={roiDetections} />
+
+                      <div className="text-[11px] text-[#94a3b8] space-y-1">
+                        <div className="flex justify-between">
+                          <span>{selectedCamera.sourceType === 'video' ? 'Video source' : 'RTSP URL'}</span>
+                          <span className="font-mono text-[#cbd5e1] truncate max-w-[200px]">
+                            {selectedCamera.sourceType === 'video'
+                              ? selectedCamera.videoPath || selectedCamera.videoOriginalName || '—'
+                              : selectedCamera.rtspUrl || '—'}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Location</span>
+                          <span className="text-[#cbd5e1]">{selectedCamera.locationName}</span>
+                        </div>
+                        {selectedCamera.zoneName && (
+                          <div className="flex justify-between">
+                            <span>Zone</span>
+                            <span className="text-[#cbd5e1]">{selectedCamera.zoneName}</span>
+                          </div>
+                        )}
+                        <div className="flex justify-between items-center gap-2">
+                          <span>Connection</span>
+                          <CameraStatusPill
+                            cam={selectedCamera}
+                            worker={workerCameras[selectedCamera.id]}
+                            workerInfo={workerInfo}
+                          />
+                        </div>
+                        {(() => {
+                          const state = cameraConnectionState(
+                            selectedCamera,
+                            workerCameras[selectedCamera.id],
+                            workerInfo
+                          );
+                          if (state.tone === 'live') return null;
+                          return (
+                            <div className="rounded-md border border-amber-500/25 bg-amber-500/[0.07] px-2 py-1.5 text-[10px] leading-relaxed text-amber-200/90">
+                              {state.detail}
+                            </div>
+                          );
+                        })()}
+                        <div className="flex justify-between">
+                          <span>Direction</span>
+                          <span className="text-[#cbd5e1] capitalize">{selectedCamera.direction || 'both'}</span>
+                        </div>
+                        {selectedCamera.sourceType === 'video' && selectedCamera.videoOriginalName && (
+                          <div className="flex justify-between">
+                            <span>Uploaded video</span>
+                            <span className="text-[#cbd5e1] truncate max-w-[200px]">{selectedCamera.videoOriginalName}</span>
+                          </div>
+                        )}
+                      </div>
+                      <div className="rounded-lg border border-[#262932] bg-[#13151b] p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-[#cbd5e1]">Camera sign-in</span>
+                          <span
+                            className={`text-[10px] font-medium ${
+                              selectedCamera.hasCredentials ? 'text-[#f28c6b]' : 'text-amber-400'
+                            }`}
+                          >
+                            {selectedCamera.hasCredentials
+                              ? `saved · ${selectedCamera.username || 'credentials set'}`
+                              : 'not set'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            value={credUsername}
+                            onChange={(e) => setCredUsername(e.target.value)}
+                            placeholder="Username"
+                            autoComplete="off"
+                            aria-label="Camera username"
+                            className="rounded-lg bg-[#090a0d] border border-[#2e323c] px-2.5 py-1.5 text-[11px] text-[#f8fafc] placeholder:text-[#64748b]"
+                          />
+                          <input
+                            type="password"
+                            value={credPassword}
+                            onChange={(e) => setCredPassword(e.target.value)}
+                            placeholder="Password (leave blank to keep)"
+                            autoComplete="new-password"
+                            aria-label="Camera password"
+                            className="rounded-lg bg-[#090a0d] border border-[#2e323c] px-2.5 py-1.5 text-[11px] text-[#f8fafc] placeholder:text-[#64748b]"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveCameraCredentials()}
+                          disabled={busyKey === 'save-camera-creds'}
+                          className="w-full rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] px-3 py-1.5 text-[11px] font-bold text-[#090a0d] cursor-pointer disabled:opacity-50"
+                        >
+                          {busyKey === 'save-camera-creds' ? 'Saving…' : 'Save sign-in'}
+                        </button>
+                        <p className="text-[10px] text-[#64748b]">
+                          Needed when the camera app protects its RTSP stream (401 Unauthorized).
+                        </p>
+                      </div>
+
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleTestCameraStream(selectedCamera.id)}
+                          disabled={busyKey === `test-camera-${selectedCamera.id}`}
+                          className="flex-1 rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] px-3 py-2 text-xs font-bold text-[#090a0d] cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+                        >
+                          <Play className="w-3 h-3" />
+                          {busyKey === `test-camera-${selectedCamera.id}`
+                            ? 'Connecting...'
+                            : 'Reconnect / Test Stream'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCamera(null)}
+                          className="rounded-lg bg-[#262932] hover:bg-[#2e323c] px-3 py-2 text-xs font-medium text-[#cbd5e1] cursor-pointer"
+                        >
+                          Done
+                        </button>
+                      </div>
+
+                      {latestFrameSuccess && (
+                        <div className="text-xs text-[#f28c6b] bg-[#e07a5f]/10 border border-[#e07a5f]/30 rounded-lg px-3 py-2">
+                          ✓ Frame captured successfully from RTSP stream
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Recent Scans for this camera */}
+                    <div className="rounded-xl bg-[#13151b] border border-[#262932] overflow-hidden">
+                      <div className="px-4 py-3 border-b border-[#262932] flex items-center justify-between text-xs">
+                        <span className="font-semibold text-white">Recent Plate Detections</span>
+                        <span className="text-[#94a3b8] font-mono">
+                          {cameraTotal || cameraEvents.length} detections
+                        </span>
+                      </div>
+
+                      {cameraEvents.length > 0 && (
+                        <PlateBulkDeleteControl
+                          rows={cameraEvents}
+                          busy={busyKey === 'bulk-delete-events'}
+                          scopeLabel="this camera"
+                          onDeleteIds={(ids, scope) => void handleBulkDeleteEvents(ids, scope)}
+                        />
+                      )}
+
+                      {cameraEvents.length === 0 ? (
+                        <div className="p-6 text-center text-xs text-[#94a3b8]">
+                          No plate detections yet. Scanning will capture plates automatically.
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-[#262932]/80 max-h-[300px] overflow-y-auto">
+                          {cameraEvents.map((ev) => {
+                            const warnings = plateWarnings(ev);
+                            const improper = warnings.length > 0;
+                            const isEditing = editingEventId === ev.id;
+                            return (
+                              <div key={ev.id} className="p-3 space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    {(() => {
+                                      const dir = eventDirectionLabel(ev.eventType);
+                                      return (
+                                        <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${dir.className}`}>
+                                          {dir.label}
+                                        </span>
+                                      );
+                                    })()}
+                                    <span className="font-mono font-bold text-white text-sm">{ev.plateText || '—'}</span>
+                                    {improper && (
+                                      <span className="text-xs text-amber-400" title={warnings.join(' ')}>
+                                        ⚠️
+                                      </span>
+                                    )}
+                                    <span
+                                      className={`text-[10px] font-medium ${
+                                        ev.confidence >= 0.9 ? 'text-[#f28c6b]' : ev.confidence >= 0.85 ? 'text-[#f28c6b]' : 'text-amber-400'
+                                      }`}
+                                    >
+                                      {(ev.confidence * 100).toFixed(0)}%
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteEvent(ev)}
+                                      disabled={busyKey === `delete-event-${ev.id}`}
+                                      title="Delete this plate detection"
+                                      aria-label={`Delete plate detection ${ev.plateText || ''}`}
+                                      className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 cursor-pointer disabled:opacity-50"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                      {busyKey === `delete-event-${ev.id}` ? '…' : 'Delete'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (isEditing) {
+                                          setEditingEventId(null);
+                                          setPlateDraft('');
+                                        } else {
+                                          setEditingEventId(ev.id);
+                                          setPlateDraft(ev.plateText ?? '');
+                                        }
+                                      }}
+                                      title={improper ? warnings.join(' ') : 'Edit plate'}
+                                      aria-label={`Review plate ${ev.plateText || ''}`}
+                                      className={
+                                        improper
+                                          ? 'rounded border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 px-1.5 py-0.5 text-xs text-amber-300 cursor-pointer'
+                                          : 'rounded border border-[#2e323c] bg-[#13151b] hover:bg-[#262932] px-1.5 py-0.5 text-xs text-[#94a3b8] cursor-pointer'
+                                      }
+                                    >
+                                      ⚠️
+                                    </button>
+                                  </div>
+                                </div>
+                                {isEditing && (
+                                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.06] p-2 space-y-1.5">
+                                    {warnings.length > 0 && (
+                                      <ul className="list-disc pl-4 text-[10px] leading-relaxed text-amber-200/90">
+                                        {warnings.map((reason) => (
+                                          <li key={reason}>{reason}</li>
+                                        ))}
+                                      </ul>
+                                    )}
+                                    <div className="flex items-center gap-1.5">
+                                      <input
+                                        value={plateDraft}
+                                        onChange={(e) => setPlateDraft(e.target.value.toUpperCase())}
+                                        placeholder="MH12AB1234"
+                                        className="h-7 flex-1 rounded border border-[#2e323c] bg-[#090a0d] px-2 font-mono text-[11px] text-[#f8fafc]"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleSavePlate(ev.id)}
+                                        disabled={busyKey === `plate-${ev.id}`}
+                                        className="rounded border border-[#e07a5f]/30 bg-[#e07a5f]/10 hover:bg-[#e07a5f]/20 px-2 py-1 text-[10px] font-semibold text-[#f28c6b] cursor-pointer disabled:opacity-50"
+                                      >
+                                        {busyKey === `plate-${ev.id}` ? 'Saving…' : 'Save'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingEventId(null);
+                                          setPlateDraft('');
+                                        }}
+                                        className="rounded border border-[#2e323c] bg-[#13151b] hover:bg-[#262932] px-2 py-1 text-[10px] text-[#cbd5e1] cursor-pointer"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+                                <div className="text-[10px] text-[#64748b]">
+                                  {formatDateTime(ev.eventTimestamp)} · Confidence: {(ev.confidence * 100).toFixed(1)}% · {ev.reviewStatus}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-xl bg-[#13151b] border border-[#262932] p-8 text-center text-xs text-[#94a3b8]">
+                    <Camera className="w-8 h-8 text-[#2e323c] mx-auto mb-3" />
+                    Select a camera to view details and recent plate detections
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Accurate Plate Detections (clean plates only) + Needs Review group */}
+            {cctvEvents.length > 0 && (
+              <>
+                <div className="rounded-xl bg-[#13151b] border border-[#262932] overflow-hidden">
+                  <div className="px-4 py-3 border-b border-[#262932] flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-white">All Recent Plate Detections</span>
+                      <span className="rounded-full border border-[#e07a5f]/30 bg-[#e07a5f]/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-[#f28c6b]">
+                        Accurate plates only
+                      </span>
+                    </div>
+                    <span className="text-[#94a3b8] font-mono">
+                      {cleanEvents.length} clean · {cctvTotal || cctvEvents.length} total
+                    </span>
+                  </div>
+                  <PlateBulkDeleteControl
+                    rows={cleanEvents}
+                    busy={busyKey === 'bulk-delete-events'}
+                    scopeLabel="accurate detections"
+                    onDeleteIds={(ids, scope) => void handleBulkDeleteEvents(ids, scope)}
+                  />
+                  {cleanEvents.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-[#94a3b8]">
+                      No accurate plates yet. Improper or half reads are grouped under Needs Review below.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-[#262932]/80 max-h-[240px] overflow-y-auto">
+                      {cleanEvents.map((ev) => {
+                        const warnings = plateWarnings(ev);
+                        const isEditing = editingEventId === ev.id;
+                        return (
+                          <div key={ev.id} className="p-3 space-y-2">
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="flex items-center gap-2 min-w-0">
+                                {(() => {
+                                  const dir = eventDirectionLabel(ev.eventType);
+                                  return (
+                                    <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${dir.className}`}>
+                                      {dir.label}
+                                    </span>
+                                  );
+                                })()}
+                                <span className="font-mono font-bold text-white">{ev.plateText || '—'}</span>
+                                <span className="text-[10px] font-medium text-[#f28c6b]">
+                                  {(ev.confidence * 100).toFixed(0)}%
+                                </span>
+                                <span className="text-[10px] text-[#64748b]">{ev.locationName}</span>
+                                <span className="text-[10px] text-[#64748b]">{ev.sourceCameraId}</span>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteEvent(ev)}
+                                  disabled={busyKey === `delete-event-${ev.id}`}
+                                  title="Delete this plate detection"
+                                  aria-label={`Delete plate detection ${ev.plateText || ''}`}
+                                  className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 cursor-pointer disabled:opacity-50"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  {busyKey === `delete-event-${ev.id}` ? '…' : 'Delete'}
+                                </button>
+                                <span className="text-[10px] font-medium capitalize whitespace-nowrap text-[#f28c6b]">
+                                  {ev.reviewStatus}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isEditing) {
+                                      setEditingEventId(null);
+                                      setPlateDraft('');
+                                    } else {
+                                      setEditingEventId(ev.id);
+                                      setPlateDraft(ev.plateText ?? '');
+                                    }
+                                  }}
+                                  title="Edit plate"
+                                  aria-label={`Edit plate ${ev.plateText || ''}`}
+                                  className="rounded border border-[#2e323c] bg-[#13151b] hover:bg-[#262932] p-1 text-[#94a3b8] cursor-pointer"
+                                >
+                                  <Edit className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                            <div className="text-[10px] text-[#64748b]">
+                              {(ev.confidence * 100).toFixed(0)}% confidence · {formatDateTime(ev.eventTimestamp)}
+                              {warnings.length > 0 ? ` · ${warnings.join(' ')}` : ''}
+                            </div>
+                            {isEditing && (
+                              <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.06] p-2 space-y-1.5">
+                                {warnings.length > 0 && (
+                                  <ul className="list-disc pl-4 text-[10px] leading-relaxed text-amber-200/90">
+                                    {warnings.map((reason) => (
+                                      <li key={reason}>{reason}</li>
+                                    ))}
+                                  </ul>
+                                )}
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    value={plateDraft}
+                                    onChange={(e) => setPlateDraft(e.target.value.toUpperCase())}
+                                    placeholder="MH12AB1234"
+                                    className="h-7 flex-1 rounded border border-[#2e323c] bg-[#090a0d] px-2 font-mono text-[11px] text-[#f8fafc]"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleSavePlate(ev.id)}
+                                    disabled={busyKey === `plate-${ev.id}`}
+                                    className="rounded border border-[#e07a5f]/30 bg-[#e07a5f]/10 hover:bg-[#e07a5f]/20 px-2 py-1 text-[10px] font-semibold text-[#f28c6b] cursor-pointer disabled:opacity-50"
+                                  >
+                                    {busyKey === `plate-${ev.id}` ? 'Saving…' : 'Save'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingEventId(null);
+                                      setPlateDraft('');
+                                    }}
+                                    className="rounded border border-[#2e323c] bg-[#13151b] hover:bg-[#262932] px-2 py-1 text-[10px] text-[#cbd5e1] cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-xl bg-[#13151b] border border-amber-500/25 overflow-hidden">
+                  <div className="px-4 py-3 border-b border-[#262932] flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+                      <span className="font-semibold text-white">
+                        Needs Review (Improper / Half Plates)
+                      </span>
+                    </div>
+                    <span className="text-[#94a3b8] font-mono">{reviewEvents.length} to review</span>
+                  </div>
+                  <PlateBulkDeleteControl
+                    rows={reviewEvents}
+                    busy={busyKey === 'bulk-delete-events'}
+                    scopeLabel="review detections"
+                    onDeleteIds={(ids, scope) => void handleBulkDeleteEvents(ids, scope)}
+                  />
+                  {reviewEvents.length === 0 ? (
+                    <div className="p-5 text-center text-xs text-[#94a3b8]">
+                      No improper or half plates. Every recent detection is a clean, accurate plate.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-[#262932]/80 max-h-[300px] overflow-y-auto">
+                      {reviewEvents.map((ev) => {
+                        const warnings = plateWarnings(ev);
+                        const isEditing = editingEventId === ev.id;
+                        return (
+                          <div key={ev.id} className="p-3 space-y-2">
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="flex items-center gap-2 min-w-0">
+                                {(() => {
+                                  const dir = eventDirectionLabel(ev.eventType);
+                                  return (
+                                    <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${dir.className}`}>
+                                      {dir.label}
+                                    </span>
+                                  );
+                                })()}
+                                <span className="font-mono font-bold text-white">{ev.plateText || '—'}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isEditing) {
+                                      setEditingEventId(null);
+                                      setPlateDraft('');
+                                    } else {
+                                      setEditingEventId(ev.id);
+                                      setPlateDraft(ev.plateText ?? '');
+                                    }
+                                  }}
+                                  title={warnings.join(' ') || 'Needs review'}
+                                  aria-label={`Review plate ${ev.plateText || ''}`}
+                                  className="rounded border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 px-1 py-0.5 text-xs text-amber-300 cursor-pointer"
+                                >
+                                  ⚠️
+                                </button>
+                                <span className="text-[10px] font-medium text-amber-400">
+                                  {(ev.confidence * 100).toFixed(0)}%
+                                </span>
+                                <span className="text-[10px] text-[#64748b]">{ev.locationName}</span>
+                                <span className="text-[10px] text-[#64748b]">{ev.sourceCameraId}</span>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteEvent(ev)}
+                                  disabled={busyKey === `delete-event-${ev.id}`}
+                                  title="Delete this plate detection"
+                                  aria-label={`Delete plate detection ${ev.plateText || ''}`}
+                                  className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 cursor-pointer disabled:opacity-50"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  {busyKey === `delete-event-${ev.id}` ? '…' : 'Delete'}
+                                </button>
+                                <span
+                                  className={`text-[10px] font-medium capitalize whitespace-nowrap ${
+                                    ev.reviewStatus === 'confirmed'
+                                      ? 'text-[#f28c6b]'
+                                      : ev.reviewStatus === 'dismissed'
+                                      ? 'text-[#64748b]'
+                                      : 'text-amber-400'
+                                  }`}
+                                >
+                                  {ev.reviewStatus}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="text-[10px] text-[#64748b]">
+                              {(ev.confidence * 100).toFixed(0)}% confidence · {formatDateTime(ev.eventTimestamp)}
+                              {' · '}
+                              <span className="text-amber-300/90">{warnings.join(' ') || 'Needs review'}</span>
+                            </div>
+                            {isEditing && (
+                              <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.06] p-2 space-y-1.5">
+                                {warnings.length > 0 && (
+                                  <ul className="list-disc pl-4 text-[10px] leading-relaxed text-amber-200/90">
+                                    {warnings.map((reason) => (
+                                      <li key={reason}>{reason}</li>
+                                    ))}
+                                  </ul>
+                                )}
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    value={plateDraft}
+                                    onChange={(e) => setPlateDraft(e.target.value.toUpperCase())}
+                                    placeholder="MH12AB1234"
+                                    className="h-7 flex-1 rounded border border-[#2e323c] bg-[#090a0d] px-2 font-mono text-[11px] text-[#f8fafc]"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleSavePlate(ev.id)}
+                                    disabled={busyKey === `plate-${ev.id}`}
+                                    className="rounded border border-[#e07a5f]/30 bg-[#e07a5f]/10 hover:bg-[#e07a5f]/20 px-2 py-1 text-[10px] font-semibold text-[#f28c6b] cursor-pointer disabled:opacity-50"
+                                  >
+                                    {busyKey === `plate-${ev.id}` ? 'Saving…' : 'Save'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingEventId(null);
+                                      setPlateDraft('');
+                                    }}
+                                    className="rounded border border-[#2e323c] bg-[#13151b] hover:bg-[#262932] px-2 py-1 text-[10px] text-[#cbd5e1] cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* 5. TIME MONITORING */}
+        {section === 'time' && (
+          <ManagerTimePanel
+            locations={locationChoices}
+          />
+        )}
+
+        {/* 6. REPORTS & FEEDBACK */}
+        {section === 'feedback' && (
+          <ManagerFeedbackPanel
+            locations={locationChoices}
+          />
+        )}
+
+        {/* 7. SETTINGS & PROFILE */}
+        {section === 'settings' && <ManagerSettingsPanel />}
+      </main>
+    </div>
+  );
+}
