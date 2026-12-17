@@ -34,7 +34,17 @@ import { openRazorpayTestCheckout } from '../../lib/razorpayCheckout';
 import { UserProfileExtras } from './UserProfileExtras';
 import { AvatarEditor } from '../../components/ProfileAvatar';
 import { UpiPaymentPanel } from '../../components/UpiPaymentPanel';
+import { HoldToDelete } from '../../components/HoldToDelete';
 import { UserDashboardPanels, UserNotification } from '../dashboards/UserDashboardPanels';
+import { useDemoSimulation } from '../../context/DemoSimulationContext';
+import {
+  DEMO_USER_BOOKINGS,
+  DEMO_USER_FEEDBACK,
+  DEMO_USER_NOTIFICATIONS,
+  DEMO_USER_PAYMENTS,
+  DEMO_USER_REPORTS,
+  DEMO_USER_VEHICLES,
+} from '../../lib/demoData';
 import {
   buildGoogleMapsNavigationUrl,
   formatCountdown,
@@ -62,14 +72,22 @@ export function UserWorkspace({
   const { notify } = useToast();
 
   const section: UserSection = activeSection;
-  const [bookings, setBookings] = useState<BookingRecord[]>([]);
-  const [vehicles, setVehicles] = useState<Vehicle[]>([]);
-  const [payments, setPayments] = useState<PaymentRecord[]>([]);
-  const [reports, setReports] = useState<SupportReport[]>([]);
-  const [notifications, setNotifications] = useState<UserNotification[]>([]);
-  const [feedbackMine, setFeedbackMine] = useState<
+  const { demoMode } = useDemoSimulation();
+  const [realBookings, setBookings] = useState<BookingRecord[]>([]);
+  const [realVehicles, setVehicles] = useState<Vehicle[]>([]);
+  const [realPayments, setPayments] = useState<PaymentRecord[]>([]);
+  const [realReports, setReports] = useState<SupportReport[]>([]);
+  const [realNotifications, setNotifications] = useState<UserNotification[]>([]);
+  const [realFeedbackMine, setFeedbackMine] = useState<
     Array<{ id: number; rating: number; comment: string; createdAt: string; locationName?: string; bookingRef?: string }>
   >([]);
+  // Demo Mode swaps the view to read-only sample rows; real state is untouched.
+  const bookings = demoMode ? DEMO_USER_BOOKINGS : realBookings;
+  const vehicles = demoMode ? DEMO_USER_VEHICLES : realVehicles;
+  const payments = demoMode ? DEMO_USER_PAYMENTS : realPayments;
+  const reports = demoMode ? DEMO_USER_REPORTS : realReports;
+  const notifications = demoMode ? DEMO_USER_NOTIFICATIONS : realNotifications;
+  const feedbackMine = demoMode ? DEMO_USER_FEEDBACK : realFeedbackMine;
   const [loading, setLoading] = useState(true);
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -1136,14 +1154,14 @@ export function UserWorkspace({
                           Set Default
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteVehicle(v.id)}
-                        className="p-2 rounded-lg text-[#94a3b8] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
-                        aria-label="Delete vehicle"
+                      <HoldToDelete
+                        onConfirm={() => void handleDeleteVehicle(v.id)}
+                        idleLabel="Hold to delete"
+                        aria-label="Hold to delete vehicle"
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-500/25 bg-rose-500/[0.06] px-2 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/15 cursor-pointer disabled:opacity-50"
                       >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </HoldToDelete>
                     </div>
                   </div>
                 ))

@@ -372,11 +372,11 @@ export function CommandPalette({
                                   layoutId="command-sheet-highlight"
                                   transition={{
                                     type: 'spring',
-                                    stiffness: 460,
-                                    damping: 34,
-                                    mass: 0.7,
+                                    stiffness: 520,
+                                    damping: 30,
+                                    mass: 0.65,
                                   }}
-                                  className="absolute inset-0 rounded-lg border border-[#e07a5f]/45 bg-[linear-gradient(120deg,rgba(242,140,107,0.2),rgba(224,122,95,0.08)_55%,rgba(96,165,250,0.16))] shadow-[inset_0_1px_0_rgba(255,236,226,0.22),0_6px_18px_-10px_rgba(224,122,95,0.6)] backdrop-blur-md"
+                                  className="absolute inset-0 rounded-lg border border-[#e07a5f]/45 bg-[linear-gradient(180deg,rgba(255,238,228,0.14),transparent_45%),linear-gradient(120deg,rgba(242,140,107,0.2),rgba(224,122,95,0.1)_55%,rgba(242,140,107,0.16))] shadow-[inset_0_1px_0_rgba(255,236,226,0.3),0_6px_18px_-10px_rgba(224,122,95,0.6)] backdrop-blur-md"
                                   aria-hidden="true"
                                 />
                               )}

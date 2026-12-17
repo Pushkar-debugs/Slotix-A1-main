@@ -28,7 +28,11 @@ import {
 } from './SuperAdminUI';
 import type { SuperAdminSection } from './SuperAdminLayout';
 import { DashboardHeroArt } from '../dashboards/DashboardHeroArt';
+import { useDemoSimulation } from '../../context/DemoSimulationContext';
+import { DEMO_SA_LOCATIONS, DEMO_SA_OVERVIEW } from '../../lib/demoData';
+import superAdminGlobe from '../../assets/super-admin-globe.jpg';
 import {
+  AnimatedNumber,
   EqualizerBars,
   LocationRadar,
   PulseWave,
@@ -42,8 +46,10 @@ interface PlatformDashboardProps {
 }
 
 export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashboardProps) {
+  const { demoMode } = useDemoSimulation();
   const [data, setData] = useState<SaOverview | null>(null);
-  const [locations, setLocations] = useState<SaLocation[]>([]);
+  const [realLocations, setLocations] = useState<SaLocation[]>([]);
+  const locations = demoMode ? DEMO_SA_LOCATIONS : realLocations;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -70,13 +76,14 @@ export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashbo
     void load();
   }, [load]);
 
-  const summary = data?.summary;
-  const cameras = data?.cameras;
+  const overview = demoMode ? DEMO_SA_OVERVIEW : data;
+  const summary = overview?.summary;
+  const cameras = overview?.cameras;
   const occupancyPercent =
     summary && summary.totalSlots > 0
       ? Math.round((summary.occupiedSlots / summary.totalSlots) * 100)
       : 0;
-  const alerts = data?.alerts ?? [];
+  const alerts = overview?.alerts ?? [];
   const filtered = Boolean(locationFilter);
 
   return (
@@ -104,6 +111,28 @@ export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashbo
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)] lg:items-stretch">
         <section className="slotix-hero slotix-hero-luminous relative flex flex-col justify-center overflow-hidden p-5 sm:p-6 lg:p-7">
           <DashboardHeroArt />
+          {/* Copper network globe: right-side visual layer with dark edge masking. */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 z-[1] w-full sm:w-[68%] lg:w-[58%]"
+          >
+            <div className="absolute right-[10%] top-1/2 h-[72%] w-[62%] max-w-[340px] -translate-y-1/2 rounded-full bg-[#e07a5f]/25 blur-3xl" />
+            <img
+              src={superAdminGlobe}
+              alt=""
+              draggable={false}
+              className="absolute inset-y-0 right-0 h-full w-full object-cover object-center opacity-35 mix-blend-screen sm:opacity-80 lg:opacity-95"
+              style={{
+                WebkitMaskImage:
+                  'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.5) 26%, #000 56%), linear-gradient(180deg, transparent 0%, #000 14%, #000 86%, transparent 100%)',
+                WebkitMaskComposite: 'source-in',
+                maskImage:
+                  'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.5) 26%, #000 56%), linear-gradient(180deg, transparent 0%, #000 14%, #000 86%, transparent 100%)',
+                maskComposite: 'intersect',
+              }}
+            />
+            <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(9,10,13,0.94)_0%,rgba(9,10,13,0.62)_40%,rgba(9,10,13,0.06)_76%)]" />
+          </div>
           <div className="relative z-10">
             <div className="flex flex-wrap items-center gap-2">
               <span className="slotix-live-pill">Live platform feed</span>
@@ -138,13 +167,19 @@ export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashbo
           {[
             {
               label: 'Total capacity',
-              value: `${summary?.occupiedSlots ?? 0}/${summary?.totalSlots ?? 0}`,
+              value: (
+                <span className="inline-flex items-baseline gap-0.5">
+                  <AnimatedNumber value={summary?.occupiedSlots ?? 0} />
+                  <span className="text-[#64748b]">/</span>
+                  <AnimatedNumber value={summary?.totalSlots ?? 0} />
+                </span>
+              ),
               note: 'Occupied vs total slots',
               visual: <RadialGauge value={occupancyPercent} size={42} stroke={5} />,
             },
             {
               label: 'Active owners',
-              value: `${summary?.activeOwners ?? 0}`,
+              value: <AnimatedNumber value={summary?.activeOwners ?? 0} />,
               note: `${summary?.managers ?? 0} managers assigned`,
               visual: (
                 <EqualizerBars
@@ -155,7 +190,7 @@ export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashbo
             },
             {
               label: 'Total accounts',
-              value: `${summary?.totalUsers ?? 0}`,
+              value: <AnimatedNumber value={summary?.totalUsers ?? 0} />,
               note: 'Across every role',
               visual: (
                 <EqualizerBars
@@ -170,7 +205,13 @@ export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashbo
             },
             {
               label: 'Camera health',
-              value: `${cameras?.online ?? 0}/${cameras?.total ?? 0}`,
+              value: (
+                <span className="inline-flex items-baseline gap-0.5">
+                  <AnimatedNumber value={cameras?.online ?? 0} />
+                  <span className="text-[#64748b]">/</span>
+                  <AnimatedNumber value={cameras?.total ?? 0} />
+                </span>
+              ),
               note: `${cameras?.offline ?? 0} offline`,
               visual: (
                 <PulseWave
@@ -214,7 +255,7 @@ export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashbo
           {[
             {
               label: 'Gates monitored',
-              value: summary?.totalLocations ?? 0,
+              value: <AnimatedNumber value={summary?.totalLocations ?? 0} />,
               note: `${summary?.activeLocations ?? 0} active`,
               visual: (
                 <LocationRadar
@@ -225,7 +266,7 @@ export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashbo
             },
             {
               label: 'Cameras online',
-              value: cameras?.online ?? 0,
+              value: <AnimatedNumber value={cameras?.online ?? 0} />,
               note: `${cameras?.offline ?? 0} offline`,
               visual: (
                 <PulseWave
@@ -237,7 +278,7 @@ export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashbo
             },
             {
               label: 'ANPR scanning',
-              value: cameras?.scanning ?? 0,
+              value: <AnimatedNumber value={cameras?.scanning ?? 0} />,
               note: 'active streams',
               visual: (
                 <SegmentedBar
@@ -250,7 +291,7 @@ export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashbo
             },
             {
               label: 'Open cases',
-              value: summary?.openReports ?? 0,
+              value: <AnimatedNumber value={summary?.openReports ?? 0} />,
               note: 'reports & disputes',
               visual: (
                 <PulseWave
@@ -308,14 +349,14 @@ export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashbo
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
         <KpiCard
           label="Live occupancy"
-          value={`${occupancyPercent}%`}
+          value={<AnimatedNumber value={occupancyPercent} format={(n) => `${Math.round(n)}%`} />}
           note={`${summary?.occupiedSlots ?? 0} of ${summary?.totalSlots ?? 0} slots engaged`}
           icon={TrendingUp}
           visual={<SegmentedBar value={occupancyPercent} segments={16} />}
         />
         <KpiCard
           label="Active locations"
-          value={`${summary?.activeLocations ?? 0}`}
+          value={<AnimatedNumber value={summary?.activeLocations ?? 0} />}
           note={`${summary?.inactiveLocations ?? 0} inactive locations`}
           icon={MapPin}
           visual={
@@ -337,7 +378,12 @@ export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashbo
         />
         <KpiCard
           label="Platform revenue"
-          value={inr(summary?.verifiedRevenueCents ?? 0)}
+          value={
+            <AnimatedNumber
+              value={summary?.verifiedRevenueCents ?? 0}
+              format={(n) => inr(Math.round(n))}
+            />
+          }
           note={`Verified lifetime ${inr(summary?.verifiedRevenueCents ?? 0)}`}
           icon={IndianRupee}
           visual={
@@ -349,7 +395,7 @@ export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashbo
         />
         <KpiCard
           label="System & camera alerts"
-          value={`${(cameras?.offline ?? 0) + (summary?.openReports ?? 0)}`}
+          value={<AnimatedNumber value={(cameras?.offline ?? 0) + (summary?.openReports ?? 0)} />}
           note={
             (cameras?.offline ?? 0) + (summary?.openReports ?? 0) === 0
               ? 'All cameras & services nominal'
@@ -383,7 +429,7 @@ export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashbo
             </div>
           }
         />
-        {loading ? (
+        {loading && !demoMode ? (
           <LoadingBlock />
         ) : alerts.length === 0 ? (
           <div className="flex items-center justify-between gap-3 px-5 py-6">
@@ -486,7 +532,7 @@ function KpiCard({
   tone = 'mint',
 }: {
   label: string;
-  value: string;
+  value: React.ReactNode;
   note: string;
   icon: React.ComponentType<{ className?: string }>;
   footer?: React.ReactNode;

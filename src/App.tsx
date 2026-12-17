@@ -1,4 +1,4 @@
-import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { ShieldCheck } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -6,6 +6,10 @@ import { DemoSimulationProvider } from './context/DemoSimulationContext';
 import { ToastProvider, useToast } from './components/Toast';
 import { AuthModal } from './components/AuthModal';
 import { EntrySequence } from './components/EntrySequence';
+import {
+  AuthEntryTransition,
+  clearEntryTransitionOrigin,
+} from './components/AuthEntryTransition';
 import { AppShell, ShellNavId } from './components/AppShell';
 import { ActionButton, DashboardSkeleton, SurfaceCard } from './components/ui/SlotixUI';
 import { SlotixPreloader } from './components/ui/SlotixPreloader';
@@ -20,6 +24,7 @@ import {
   setPendingReportLocation,
 } from './features/support/reportIntent';
 import { AppRole } from './types/slotix';
+import { installSlotixClickSound } from './lib/soundEffects';
 
 const HASH_TO_NAV: Record<string, ShellNavId> = {
   '#book': 'discover',
@@ -133,13 +138,45 @@ function readInitialNavFromHash(): ShellNavId {
   return HASH_TO_NAV[window.location.hash] || 'discover';
 }
 
+const ROLE_WELCOME_LABEL: Record<AppRole, string> = {
+  normal_user: 'Customer',
+  parking_manager: 'Manager',
+  admin: 'Admin',
+  super_admin: 'Super Admin',
+};
+
+function toTitleCase(value: string): string {
+  return value
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+/** Full name from the profile, then the session display name, then the email local part. */
+function resolveWelcomeName(
+  fullName: string | null | undefined,
+  displayName: string | null | undefined,
+  email: string | null | undefined
+): string {
+  const fromProfile = fullName?.trim();
+  if (fromProfile) return fromProfile;
+  const fromSession = displayName?.trim();
+  if (fromSession) return fromSession;
+  const localPart = email?.split('@')[0]?.replace(/[._+-]+/g, ' ').trim();
+  if (localPart) return toTitleCase(localPart);
+  return 'Member';
+}
+
 function SlotixShell() {
   const {
+    firebaseUser,
     profile,
     effectiveRole,
     assignedLocations,
     loading,
     authError,
+    signInEpoch,
     logout,
     refreshProfile,
     switchAdminRolePreview,
@@ -150,13 +187,22 @@ function SlotixShell() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  const [entryTransition, setEntryTransition] = useState<{
+    id: number;
+    name: string;
+    roleLabel: string;
+  } | null>(null);
+  const [entryReveal, setEntryReveal] = useState(false);
+  const handledSignInEpochRef = useRef(signInEpoch);
   // The owner console has its own shell, so it is tracked by hash, not by nav.
   const [superAdminRoute, setSuperAdminRoute] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.location.hash.startsWith('#super-admin') : false
   );
 
   const navigateTo = useCallback((nextNav: ShellNavId) => {
-    startTransition(() => setActiveNavState(nextNav));
+    // Sidebar clicks must update the active tab immediately. Keep this urgent so
+    // background polling renders cannot delay or interrupt the switch.
+    setActiveNavState(nextNav);
     const targetHash = NAV_TO_HASH[nextNav];
     if (typeof window !== 'undefined' && window.location.hash !== targetHash) {
       window.history.pushState(null, '', targetHash);
@@ -181,7 +227,7 @@ function SlotixShell() {
       const hash = window.location.hash;
       const mapped: ShellNavId | undefined = hash ? HASH_TO_NAV[hash] : 'discover';
       if (mapped) {
-        startTransition(() => setActiveNavState(mapped));
+        setActiveNavState(mapped);
       }
     };
     window.addEventListener('hashchange', syncFromHash);
@@ -254,6 +300,26 @@ function SlotixShell() {
     }
   }, [profile, loading, effectiveRole, activeNav, navigateTo]);
 
+  // Play the welcome transition once after each explicit sign-in (email, Google, register).
+  useEffect(() => {
+    if (signInEpoch === handledSignInEpochRef.current) return;
+    if (loading || !profile) return;
+    handledSignInEpochRef.current = signInEpoch;
+    setEntryReveal(false);
+    setEntryTransition({
+      id: signInEpoch,
+      name: resolveWelcomeName(profile.fullName, firebaseUser?.displayName, profile.email),
+      roleLabel: ROLE_WELCOME_LABEL[effectiveRole] || 'Customer',
+    });
+  }, [signInEpoch, loading, profile, effectiveRole, firebaseUser]);
+
+  const handleEntryReveal = useCallback(() => setEntryReveal(true), []);
+  const handleEntryTransitionComplete = useCallback(() => {
+    clearEntryTransitionOrigin();
+    setEntryTransition(null);
+    setEntryReveal(false);
+  }, []);
+
   const handleRoleViewChange = async (nextRole: AppRole) => {
     const ok = await switchAdminRolePreview(nextRole);
     if (!ok) {
@@ -267,6 +333,9 @@ function SlotixShell() {
   };
 
   const handleLogout = async () => {
+    clearEntryTransitionOrigin();
+    setEntryTransition(null);
+    setEntryReveal(false);
     await logout();
     setRefreshTrigger((n) => n + 1);
     navigateTo('discover');
@@ -298,16 +367,30 @@ function SlotixShell() {
     return <EntrySequence authError={authError} />;
   }
 
+  const entryTransitionOverlay = entryTransition ? (
+    <AuthEntryTransition
+      key={entryTransition.id}
+      name={entryTransition.name}
+      roleLabel={entryTransition.roleLabel}
+      onReveal={handleEntryReveal}
+      onComplete={handleEntryTransitionComplete}
+    />
+  ) : null;
+
   // Platform owner console: its own sidebar and top bar, no shared shell.
   if (effectiveRole === 'super_admin') {
     return (
-      <SuperAdminLayout
-        profile={profile}
-        onLogout={() => {
-          void handleLogout();
-        }}
-        onProfileUpdated={refreshProfile}
-      />
+      <>
+        <SuperAdminLayout
+          profile={profile}
+          brandSlotHidden={entryTransition !== null}
+          onLogout={() => {
+            void handleLogout();
+          }}
+          onProfileUpdated={refreshProfile}
+        />
+        {entryTransitionOverlay}
+      </>
     );
   }
 
@@ -321,6 +404,7 @@ function SlotixShell() {
         : activeNav;
 
   return (
+    <>
     <AppShell
       activeNav={activeNav}
       onSelectNav={navigateTo}
@@ -330,17 +414,19 @@ function SlotixShell() {
       authLoading={loading}
       authError={!authModalOpen ? authError : null}
       mapsQuotaExceeded={mapsQuotaExceeded}
+      brandSlotHidden={entryTransition !== null}
+      entryReveal={entryReveal}
       onOpenAuthModal={() => setAuthModalOpen(true)}
       onLogout={() => void handleLogout()}
       onSwitchAdminRole={(nextRole) => void handleRoleViewChange(nextRole)}
     >
-      <AnimatePresence mode="wait" initial={false}>
+      <AnimatePresence initial={false}>
         <motion.div
           key={workspaceViewKey}
-          initial={{ opacity: 0, y: 4 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -4 }}
-          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
           className="flex-1 min-w-0 min-h-0 flex flex-col"
         >
           {activeNav === 'discover' && (
@@ -414,6 +500,8 @@ function SlotixShell() {
         {authModalOpen && <AuthModal onClose={() => setAuthModalOpen(false)} />}
       </AnimatePresence>
     </AppShell>
+    {entryTransitionOverlay}
+    </>
   );
 }
 
@@ -426,6 +514,9 @@ function BootGate() {
 }
 
 export default function App() {
+  // One delegated listener plays a subtle tactile click on UI controls.
+  useEffect(() => installSlotixClickSound(), []);
+
   return (
     <MotionConfig reducedMotion="user">
       <ToastProvider>

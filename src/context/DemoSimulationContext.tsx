@@ -30,6 +30,8 @@ type SlotStatus = 'available' | 'occupied';
 
 interface DemoSimulationValue {
   enabled: boolean;
+  /** Alias for `enabled`: true when sample data is shown across the app. */
+  demoMode: boolean;
   setEnabled: (next: boolean) => void;
   toggle: () => void;
   detections: DemoDetection[];
@@ -72,36 +74,32 @@ export function DemoSimulationProvider({ children }: { children: React.ReactNode
   const [slotOverrides, setSlotOverrides] = React.useState<Record<string, SlotStatus>>({});
   const slotCodesRef = React.useRef<string[]>([]);
 
-  const setEnabled = React.useCallback((next: boolean) => {
-    setEnabledState(next);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, next ? '1' : '0');
-    } catch {
-      // Private mode can block storage; the session still works.
-    }
-    if (!next) {
-      setDetections([]);
-      setSlotOverrides({});
-      setMetrics({ fps: 0, latencyMs: 0, sync: 'offline' });
-    }
-  }, []);
-
-  const toggle = React.useCallback(() => {
-    setEnabledState((current) => {
-      const next = !current;
+  const setEnabled = React.useCallback(
+    (next: boolean) => {
+      setEnabledState(next);
       try {
         window.localStorage.setItem(STORAGE_KEY, next ? '1' : '0');
       } catch {
-        // ignore
+        // Private mode can block storage; the session still works.
       }
       if (!next) {
         setDetections([]);
         setSlotOverrides({});
         setMetrics({ fps: 0, latencyMs: 0, sync: 'offline' });
       }
-      return next;
-    });
-  }, []);
+      notify(
+        next
+          ? 'Demo Mode ON · sample data loaded across all panels.'
+          : 'Demo Mode OFF · live data restored.',
+        next ? 'info' : 'success'
+      );
+    },
+    [notify]
+  );
+
+  const toggle = React.useCallback(() => {
+    setEnabled(!enabled);
+  }, [enabled, setEnabled]);
 
   const registerSlotCodes = React.useCallback((codes: string[]) => {
     slotCodesRef.current = codes.filter(Boolean);
@@ -169,6 +167,7 @@ export function DemoSimulationProvider({ children }: { children: React.ReactNode
   const value = React.useMemo<DemoSimulationValue>(
     () => ({
       enabled,
+      demoMode: enabled,
       setEnabled,
       toggle,
       detections,

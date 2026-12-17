@@ -14,13 +14,18 @@ import {
   microLabel,
   when,
 } from './SuperAdminUI';
+import { AnimatedNumber } from '../../components/ui/SlotixUI';
+import { useDemoSimulation } from '../../context/DemoSimulationContext';
+import { DEMO_SA_FINANCE } from '../../lib/demoData';
 
 interface PlatformFinancialsProps {
   locationFilter: number | null;
 }
 
 export function PlatformFinancials({ locationFilter }: PlatformFinancialsProps) {
-  const [data, setData] = useState<SaFinance | null>(null);
+  const { demoMode } = useDemoSimulation();
+  const [realData, setData] = useState<SaFinance | null>(null);
+  const data = demoMode ? DEMO_SA_FINANCE : realData;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -82,9 +87,9 @@ export function PlatformFinancials({ locationFilter }: PlatformFinancialsProps) 
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {[
-          { label: 'Verified gross', value: inr(data?.summary.verifiedCents ?? 0), icon: IndianRupee },
-          { label: 'Refunded', value: inr(data?.summary.refundedCents ?? 0), icon: Receipt },
-          { label: 'Pending settlement', value: inr(data?.summary.pendingCents ?? 0), icon: TrendingUp },
+          { label: 'Verified gross', cents: data?.summary.verifiedCents ?? 0, icon: IndianRupee },
+          { label: 'Refunded', cents: data?.summary.refundedCents ?? 0, icon: Receipt },
+          { label: 'Pending settlement', cents: data?.summary.pendingCents ?? 0, icon: TrendingUp },
         ].map((stat) => (
           <div key={stat.label} className={`${card} p-4`}>
             <div className="flex items-start justify-between">
@@ -93,7 +98,9 @@ export function PlatformFinancials({ locationFilter }: PlatformFinancialsProps) 
                 <stat.icon className="h-3.5 w-3.5" />
               </span>
             </div>
-            <div className="mt-2 text-2xl font-semibold tabular-nums text-white">{stat.value}</div>
+            <div className="mt-2 text-2xl font-semibold tabular-nums text-white">
+              <AnimatedNumber value={stat.cents} format={(n) => inr(Math.round(n))} />
+            </div>
             <div className="mt-1 text-[11px] text-[#526074]">
               {data?.summary.transactions ?? 0} transactions lifetime
             </div>

@@ -474,13 +474,61 @@ function overstayRowsFromApi(rows: OverstayApiRow[]): OverstayDisplayRow[] {
  * the API returned rows for it; otherwise it keeps the sample so the card is
  * never blank.
  */
+/** Zero-filled shape used when Demo Mode is off and no live rows exist. */
+function emptyDataset(): ReportsDataset {
+  return {
+    demo: false,
+    capacity: 0,
+    kpi: {
+      sessions: 0,
+      occupancy: 0,
+      revenueCents: 0,
+      overstays: 0,
+      deltas: { sessions: null, occupancy: null, revenue: null, overstays: null },
+      spark: { sessions: [], occupancy: [], revenue: [], overstays: [] },
+    },
+    daily: [],
+    weekly: [],
+    monthly: [],
+    utilization: {
+      total: 0,
+      occupied: 0,
+      reserved: 0,
+      available: 0,
+      blocked: 0,
+      centerPct: 0,
+      slices: [],
+      zones: [
+        { name: 'Zone A', total: 0, occupied: 0, pct: 0, color: PALETTE.teal },
+        { name: 'Zone B', total: 0, occupied: 0, pct: 0, color: PALETTE.sky },
+        { name: 'VIP / Covered', total: 0, occupied: 0, pct: 0, color: PALETTE.violet },
+        { name: 'Two-Wheeler', total: 0, occupied: 0, pct: 0, color: PALETTE.amber },
+      ],
+    },
+    heatmap: {
+      rows: WEEKDAY_NAMES,
+      hours: HOUR_LABELS,
+      values: WEEKDAY_NAMES.map(() => HOUR_LABELS.map(() => 0)),
+      busiest: '—',
+      quietest: '—',
+    },
+    entryExit: [],
+    entryExitTotals: { entries: 0, exits: 0, net: 0 },
+    days: [],
+    overstay: { buckets: [], rows: [], totalMinutes: 0, estimatedFeeCents: 0 },
+  };
+}
+
 export function buildDataset(
   range: RangeKey,
   locationId: string,
   api: AnalyticsPayload | null,
-  overstayApi: OverstayApiRow[] | null
+  overstayApi: OverstayApiRow[] | null,
+  allowSample = true
 ): ReportsDataset {
-  const base = demoDataset(range, `${range}|${locationId || 'all'}`);
+  const base = allowSample
+    ? demoDataset(range, `${range}|${locationId || 'all'}`)
+    : emptyDataset();
   const totals = api?.totals ?? null;
   const liveSessions = totals ? totals.completedSessions || totals.entries || totals.bookings : 0;
   const liveOverstays = (overstayApi ?? []).length;
@@ -538,7 +586,9 @@ export function buildDataset(
             parked: rolling,
             previous: Math.round(count * 0.92 + HOUR_CURVE[hour] * 0.08),
             checkIns: count,
-            avgStay: Math.round(totals?.averageDurationMinutes ?? base.daily[hour].avgStay),
+            avgStay: Math.round(
+              totals?.averageDurationMinutes ?? base.daily[hour]?.avgStay ?? 0
+            ),
           };
         });
       })()
@@ -595,10 +645,14 @@ export function buildDataset(
   // Heatmap intensity per weekday × hour from live hour weights.
   const hourWeights = hasHourly
     ? api.peakHours.map((row) => row.sessions / Math.max(1, peakTotal))
-    : HOUR_CURVE.map((weight) => weight / 100);
+    : allowSample
+      ? HOUR_CURVE.map((weight) => weight / 100)
+      : HOUR_LABELS.map(() => 0);
   const dayWeights = recentDays.length > 0
     ? recentDays.map((row) => row.entries / Math.max(1, ...recentDays.map((item) => item.entries)))
-    : [0.86, 0.9, 0.95, 1, 1.08, 1.14, 0.8];
+    : allowSample
+      ? [0.86, 0.9, 0.95, 1, 1.08, 1.14, 0.8]
+      : WEEKDAY_NAMES.map(() => 0);
   const heatValues = WEEKDAY_NAMES.map((_, dayIndex) =>
     hourWeights.map((weight) =>
       Math.min(1, Math.max(0, weight * (dayWeights[dayIndex] ?? 1)))

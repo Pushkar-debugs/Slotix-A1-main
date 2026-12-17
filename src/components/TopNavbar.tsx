@@ -21,6 +21,7 @@ import { useDemoSimulation } from '../context/DemoSimulationContext';
 import type { ShellNavId } from './AppShell';
 import { ProfileAvatar } from './ProfileAvatar';
 import { CommandKeycap } from './optical/CommandSheet';
+import { SoundToggle } from './SoundToggle';
 
 type HeaderMenu = 'facility' | 'workspace' | 'user' | null;
 
@@ -37,6 +38,8 @@ export interface TopNavbarProps {
   authLoading: boolean;
   /** True when the scrolling content passed 8px; tightens the bottom hairline. */
   scrolled: boolean;
+  /** Hides the compact brand mark while the welcome logo flies into place. */
+  brandLogoHidden?: boolean;
   onOpenMobileMenu: () => void;
   onOpenPalette: () => void;
   onOpenAuthModal: () => void;
@@ -82,6 +85,7 @@ export function TopNavbar({
   assignedLocations,
   authLoading,
   scrolled,
+  brandLogoHidden = false,
   onOpenMobileMenu,
   onOpenPalette,
   onOpenAuthModal,
@@ -232,7 +236,9 @@ export function TopNavbar({
             <Menu className="h-5 w-5" />
           </motion.button>
           <div className="flex shrink-0 items-center gap-2">
-            <SlotixLogo className="h-7 w-7" />
+            <span data-slotix-brand-target="topbar" className="inline-flex shrink-0">
+              <SlotixLogo className={`h-7 w-7 ${brandLogoHidden ? 'opacity-0' : ''}`} />
+            </span>
             <span className="hidden whitespace-nowrap text-sm font-semibold tracking-[-0.01em] text-[#f8fafc] xl:inline">
               Slotix <span className="text-[#e07a5f]">Ecosystem</span>
             </span>
@@ -369,6 +375,11 @@ export function TopNavbar({
             </>
           )}
 
+          {/* Interface sound toggle */}
+          <span className="hidden sm:inline-flex">
+            <SoundToggle />
+          </span>
+
           {/* Environment badge */}
           <button
             type="button"
@@ -377,8 +388,8 @@ export function TopNavbar({
             aria-label="Toggle demo simulation"
             title={
               demoEnabled
-                ? 'Demo mode is on: sample ANPR reads keep the feed populated.'
-                : 'Live mode: the feed shows real ANPR reads only.'
+                ? 'Demo Mode is ON: sample data is shown. Double-click the sidebar logo or click here to turn it off.'
+                : 'Live mode: real data only. Double-click the sidebar logo or click here to turn Demo Mode on.'
             }
             className={`hidden h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium slotix-transition cursor-pointer sm:inline-flex ${
               demoEnabled
@@ -392,7 +403,7 @@ export function TopNavbar({
                 demoEnabled ? 'bg-amber-400' : 'bg-[#10b981]'
               }`}
             />
-            {demoEnabled ? 'Demo' : 'Live'}
+            {demoEnabled ? 'Demo ON' : 'Live'}
           </button>
 
           {/* Vertical hairline before identity controls */}

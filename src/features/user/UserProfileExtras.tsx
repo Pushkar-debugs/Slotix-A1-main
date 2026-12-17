@@ -585,7 +585,7 @@ export function UserProfileExtras({
                 <motion.span
                   layout
                   layoutId="profile-subtab-pill"
-                  transition={{ type: 'spring', stiffness: 420, damping: 34, mass: 0.8 }}
+                  transition={{ type: 'spring', stiffness: 520, damping: 30, mass: 0.65 }}
                   className="slotix-subtab-pill"
                   aria-hidden="true"
                 />

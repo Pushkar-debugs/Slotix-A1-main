@@ -313,7 +313,8 @@ export function UserDashboardPanels({
               />
               <MiniStat
                 label="6-month spend"
-                value={formatCurrencyCompact(activity.reduce((sum, a) => sum + a.spendCents, 0))}
+                value={activity.reduce((sum, a) => sum + a.spendCents, 0)}
+                formatValue={(n) => formatCurrencyCompact(Math.round(n))}
                 tone="emerald"
               />
             </div>

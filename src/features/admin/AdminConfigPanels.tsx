@@ -31,6 +31,7 @@ import {
   SurfaceCard,
 } from '../../components/ui/SlotixUI';
 import { formatDateTime } from '../../utils/format';
+import { HoldToDelete } from '../../components/HoldToDelete';
 
 const inputClass =
   'w-full rounded-lg border border-[#2e323c] bg-[#13151b] px-3 py-2 text-xs text-[#f8fafc] outline-none focus:border-[#e07a5f]';
@@ -1132,14 +1133,15 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                             {closure.zoneName ?? 'Whole facility'}
                           </td>
                           <td className="py-2 text-right">
-                            <button
-                              type="button"
-                              onClick={() => void removeClosure(closure.id)}
-                              disabled={busy === `closure-${closure.id}`}
-                              className="text-rose-300 hover:text-rose-200 cursor-pointer disabled:opacity-50"
-                            >
-                              Reopen
-                            </button>
+                            <HoldToDelete
+                              onConfirm={() => void removeClosure(closure.id)}
+                              busy={busy === `closure-${closure.id}`}
+                              idleLabel="Hold to reopen"
+                              holdLabel="Keep holding…"
+                              busyLabel="Reopening…"
+                              doneLabel="Reopened"
+                              className="inline-flex items-center rounded border border-rose-500/25 bg-rose-500/[0.08] px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 hover:bg-rose-500/15 cursor-pointer disabled:opacity-50"
+                            />
                           </td>
                         </tr>
                       ))}
@@ -1352,14 +1354,12 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                           >
                             Edit
                           </button>
-                          <button
-                            type="button"
-                            className="text-rose-300 hover:text-rose-200 cursor-pointer"
-                            disabled={busy === `del-zone-${zone.id}`}
-                            onClick={() => void removeZone(zone)}
-                          >
-                            Delete
-                          </button>
+                          <HoldToDelete
+                            onConfirm={() => void removeZone(zone)}
+                            busy={busy === `del-zone-${zone.id}`}
+                            idleLabel="Hold to delete"
+                            className="inline-flex items-center rounded border border-rose-500/25 bg-rose-500/[0.08] px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 hover:bg-rose-500/15 cursor-pointer disabled:opacity-50"
+                          />
                         </div>
                       </div>
                     )}
@@ -1593,14 +1593,12 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                           >
                             {category.isActive ? 'Deactivate' : 'Activate'}
                           </button>
-                          <button
-                            type="button"
-                            className="text-rose-300 hover:text-rose-200 cursor-pointer"
-                            disabled={busy === `cat-${category.id}`}
-                            onClick={() => void deleteCategory(category)}
-                          >
-                            Delete
-                          </button>
+                          <HoldToDelete
+                            onConfirm={() => void deleteCategory(category)}
+                            busy={busy === `cat-${category.id}`}
+                            idleLabel="Hold to delete"
+                            className="inline-flex items-center rounded border border-rose-500/25 bg-rose-500/[0.08] px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 hover:bg-rose-500/15 cursor-pointer disabled:opacity-50"
+                          />
                         </div>
                       </div>
                     )}
@@ -1884,14 +1882,12 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                               </option>
                             ))}
                           </select>
-                          <button
-                            type="button"
-                            className="ml-auto text-rose-300 hover:text-rose-200 cursor-pointer"
-                            disabled={busy === `slot-${slot.id}`}
-                            onClick={() => void deleteSlot(slot)}
-                          >
-                            Delete
-                          </button>
+                          <HoldToDelete
+                            onConfirm={() => void deleteSlot(slot)}
+                            busy={busy === `slot-${slot.id}`}
+                            idleLabel="Hold to delete"
+                            className="ml-auto inline-flex items-center rounded border border-rose-500/25 bg-rose-500/[0.08] px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 hover:bg-rose-500/15 cursor-pointer disabled:opacity-50"
+                          />
                         </div>
                       ))}
                     </div>

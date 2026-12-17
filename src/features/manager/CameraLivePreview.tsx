@@ -557,14 +557,15 @@ export function CameraLivePreview({
               >
                 {active && (
                   <motion.span
+                    layout
                     layoutId="camera-view-mode"
-                    transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                    className="absolute inset-0 rounded bg-[#e07a5f]/15"
+                    transition={{ type: 'spring', stiffness: 520, damping: 32, mass: 0.65 }}
+                    className="absolute inset-0 rounded border border-[#e07a5f]/40 bg-[rgba(224,122,95,0.16)] shadow-[inset_0_1px_0_rgba(255,240,232,0.32),0_6px_16px_-10px_rgba(224,122,95,0.6)] backdrop-blur-sm"
                     aria-hidden="true"
                   />
                 )}
-                {mode === 'opencv' && <ScanLine className="relative h-2.5 w-2.5" />}
-                {mode === 'raw' ? 'Raw RGB' : 'OpenCV'}
+                {mode === 'opencv' && <ScanLine className="relative z-10 h-2.5 w-2.5" />}
+                <span className="relative z-10">{mode === 'raw' ? 'Raw RGB' : 'OpenCV'}</span>
               </button>
             );
           })}

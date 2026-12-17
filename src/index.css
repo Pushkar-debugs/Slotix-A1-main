@@ -354,15 +354,19 @@ gmp-place-autocomplete {
   pointer-events: none;
 }
 
-/* Content entrance used by the workspace pages. */
+/* Content entrance used by the workspace pages: fast fade only, no movement. */
 .slotix-page-in {
-  animation: slotix-page-in 180ms var(--slotix-ease) both;
-  will-change: opacity, transform;
+  animation: slotix-fade-only 150ms var(--slotix-ease) both;
 }
 
 .slotix-tab-in {
-  animation: slotix-tab-in 180ms var(--slotix-ease) both;
-  will-change: opacity, transform;
+  animation: slotix-fade-only 140ms var(--slotix-ease) both;
+}
+
+/* Manager panel tab swap: lightweight fade, never blocks pointer input. */
+.slotix-fast-in {
+  animation: slotix-fade-only 140ms var(--slotix-ease) both;
+  pointer-events: auto;
 }
 
 /* Sequential reveal for stacked children (auth modal, empty states). */
@@ -462,6 +466,7 @@ gmp-place-autocomplete {
   position: absolute;
   inset: 0;
   z-index: -1;
+  pointer-events: none;
   background: linear-gradient(
     100deg,
     transparent 20%,
@@ -542,6 +547,7 @@ gmp-place-autocomplete {
 .slotix-nav-rail::before {
   content: '';
   position: absolute;
+  pointer-events: none;
   left: 0;
   top: 20%;
   bottom: 20%;
@@ -562,6 +568,7 @@ gmp-place-autocomplete {
 
   .slotix-page-in,
   .slotix-tab-in,
+  .slotix-fast-in,
   .slotix-stagger > * {
     animation-name: slotix-fade-only !important;
   }
@@ -639,6 +646,7 @@ gmp-place-autocomplete {
   position: absolute;
   inset: 0 0 auto 0;
   height: 2px;
+  pointer-events: none;
   background: linear-gradient(90deg, var(--kpi-accent, #e07a5f), transparent 76%);
   opacity: 0.9;
 }
@@ -2133,6 +2141,42 @@ main table tbody tr {
   }
 }
 
+:is(
+    .slotix-panel,
+    .slotix-kpi,
+    .obs-card,
+    .slotix-mini,
+    .slotix-quick,
+    .slotix-lift,
+    .slotix-tile,
+    .slotix-card-hover,
+    .reports-card
+  ):focus-visible {
+  transform: translateY(-4px);
+  border-color: rgba(224, 122, 95, 0.42) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 0 0 1px rgba(224, 122, 95, 0.16),
+    0 22px 44px -26px rgba(0, 0, 0, 0.95),
+    0 0 30px -8px rgba(224, 122, 95, 0.46),
+    0 0 64px -20px rgba(242, 140, 107, 0.36) !important;
+}
+
+:is(
+    .slotix-panel,
+    .slotix-kpi,
+    .obs-card,
+    .slotix-mini,
+    .slotix-quick,
+    .slotix-lift,
+    .slotix-tile,
+    .slotix-card-hover,
+    .reports-card
+  ):focus-visible::before {
+  opacity: 1;
+  animation: slotix-border-beam-spin 2.4s linear infinite;
+}
+
 :is(.slotix-lift, .slotix-quick, .slotix-card-hover):active {
   transform: translateY(-1px) scale(0.995);
 }
@@ -2177,6 +2221,17 @@ main table tbody tr {
       .slotix-card-hover,
       .reports-card
     ):hover,
+  :is(
+      .slotix-panel,
+      .slotix-kpi,
+      .obs-card,
+      .slotix-mini,
+      .slotix-quick,
+      .slotix-lift,
+      .slotix-tile,
+      .slotix-card-hover,
+      .reports-card
+    ):focus-visible,
   :is(.slotix-lift, .slotix-quick, .slotix-card-hover):active {
     transform: none !important;
   }
@@ -2283,29 +2338,49 @@ main table tbody tr {
 /* Liquid dark-glass sidebar: translucent backdrop and specular inner edge. */
 .slotix-sidebar.slotix-sidebar-glass,
 .slotix-sidebar-glass {
-  background: rgba(15, 17, 23, 0.78) !important;
-  backdrop-filter: blur(24px) saturate(130%);
-  -webkit-backdrop-filter: blur(24px) saturate(130%);
+  background: rgba(15, 17, 23, 0.9) !important;
+  backdrop-filter: blur(12px) saturate(120%);
+  -webkit-backdrop-filter: blur(12px) saturate(120%);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.08),
     inset -1px 0 0 rgba(242, 140, 107, 0.08),
     12px 0 36px -28px rgba(0, 0, 0, 0.95);
+  contain: layout style paint;
+}
+
+/* Rows inside the glass rail skip the nested blur so only one layer paints. */
+.slotix-sidebar .slotix-nav-active.slotix-nav-pill,
+.slotix-sidebar-glass .slotix-nav-active.slotix-nav-pill {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 /* Liquid gliding active pill: copper-tinted glass with soft glow. */
 .slotix-nav-active.slotix-nav-pill {
-  border-color: rgba(224, 122, 95, 0.4) !important;
+  border-color: rgba(224, 122, 95, 0.42) !important;
   background:
-    linear-gradient(120deg, rgba(242, 140, 107, 0.2), rgba(224, 122, 95, 0.07) 55%, rgba(242, 140, 107, 0.14)),
-    rgba(15, 17, 23, 0.55) !important;
-  backdrop-filter: blur(14px) saturate(125%);
-  -webkit-backdrop-filter: blur(14px) saturate(125%);
+    linear-gradient(180deg, rgba(255, 238, 228, 0.16) 0%, rgba(255, 238, 228, 0) 44%),
+    linear-gradient(120deg, rgba(242, 140, 107, 0.22), rgba(224, 122, 95, 0.09) 55%, rgba(242, 140, 107, 0.15)),
+    rgba(224, 122, 95, 0.16) !important;
+  backdrop-filter: blur(16px) saturate(130%);
+  -webkit-backdrop-filter: blur(16px) saturate(130%);
   box-shadow:
-    inset 0 1px 0 rgba(255, 236, 226, 0.28),
-    inset 0 0 18px -8px rgba(224, 122, 95, 0.45),
-    0 8px 24px -12px rgba(224, 122, 95, 0.55),
-    0 0 22px -10px rgba(224, 122, 95, 0.4) !important;
-  will-change: transform;
+    inset 0 1px 0 rgba(255, 240, 232, 0.36),
+    inset 0 -1px 0 rgba(224, 122, 95, 0.18),
+    inset 0 0 20px -8px rgba(224, 122, 95, 0.5),
+    0 10px 26px -14px rgba(224, 122, 95, 0.6),
+    0 0 24px -10px rgba(224, 122, 95, 0.48) !important;
+  overflow: hidden;
+  will-change: transform, width, height;
+}
+
+.slotix-nav-active.slotix-nav-pill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(120% 85% at 18% 0%, rgba(255, 236, 222, 0.28), transparent 56%);
+  pointer-events: none;
 }
 
 .slotix-nav-item {
@@ -2409,19 +2484,22 @@ main table tbody tr {
   inset: 0;
   z-index: 0;
   border-radius: 10px;
-  border: 1px solid rgba(224, 122, 95, 0.45);
+  border: 1px solid rgba(224, 122, 95, 0.42);
   background:
-    linear-gradient(120deg, rgba(242, 140, 107, 0.18), rgba(224, 122, 95, 0.06) 55%, rgba(242, 140, 107, 0.12)),
+    linear-gradient(180deg, rgba(255, 238, 228, 0.16) 0%, rgba(255, 238, 228, 0) 44%),
+    linear-gradient(120deg, rgba(242, 140, 107, 0.2), rgba(224, 122, 95, 0.08) 55%, rgba(242, 140, 107, 0.14)),
     rgba(224, 122, 95, 0.16);
-  backdrop-filter: blur(14px) saturate(125%);
-  -webkit-backdrop-filter: blur(14px) saturate(125%);
+  backdrop-filter: blur(16px) saturate(130%);
+  -webkit-backdrop-filter: blur(16px) saturate(130%);
   box-shadow:
-    inset 0 1px 0 rgba(255, 236, 226, 0.28),
-    inset 0 0 18px -8px rgba(224, 122, 95, 0.45),
-    0 8px 24px -12px rgba(224, 122, 95, 0.55),
-    0 0 22px -10px rgba(224, 122, 95, 0.4);
+    inset 0 1px 0 rgba(255, 240, 232, 0.36),
+    inset 0 -1px 0 rgba(224, 122, 95, 0.18),
+    inset 0 0 20px -8px rgba(224, 122, 95, 0.5),
+    0 10px 26px -14px rgba(224, 122, 95, 0.6),
+    0 0 24px -10px rgba(224, 122, 95, 0.48);
+  overflow: hidden;
   pointer-events: none;
-  will-change: transform;
+  will-change: transform, width, height;
 }
 
 .slotix-profile-count {
@@ -2555,5 +2633,301 @@ main table tbody tr {
   }
   100% {
     box-shadow: 0 0 0 0 rgba(251, 113, 133, 0);
+  }
+}
+
+/* Post-login workspace reveal: the shell settles as the welcome overlay fades. */
+.slotix-entry-reveal {
+  animation: slotix-entry-reveal 620ms var(--slotix-ease) both;
+  will-change: opacity, transform;
+}
+
+@keyframes slotix-entry-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slotix-entry-reveal {
+    animation: none !important;
+  }
+}
+
+/* ==========================================================================
+   Login card orbiting border: rotating copper beam ring + warm outer glow.
+   Both pseudo layers are masked to the border, so text and inputs stay crisp.
+   ========================================================================== */
+
+.slotix-auth-card {
+  position: relative;
+  isolation: isolate;
+  box-shadow:
+    0 40px 120px -50px rgba(0, 0, 0, 0.95),
+    0 0 42px -22px rgba(224, 122, 95, 0.45);
+  transition:
+    box-shadow 280ms var(--slotix-ease),
+    border-color 280ms var(--slotix-ease);
+}
+
+.slotix-auth-card::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: 1.05rem;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--slotix-angle),
+    rgba(242, 140, 107, 0.95) 0deg,
+    rgba(224, 122, 95, 0.45) 42deg,
+    rgba(224, 122, 95, 0.12) 120deg,
+    rgba(19, 21, 27, 0) 220deg,
+    rgba(224, 122, 95, 0.35) 300deg,
+    rgba(242, 140, 107, 0.95) 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: slotix-border-spin 6.5s linear infinite;
+  opacity: 0.6;
+  transition: opacity 280ms ease, filter 280ms ease;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.slotix-auth-card::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: 1.05rem;
+  padding: 1.5px;
+  background: conic-gradient(
+    from calc(var(--slotix-angle) + 180deg),
+    rgba(242, 140, 107, 0) 0deg,
+    rgba(242, 140, 107, 0) 292deg,
+    rgba(242, 140, 107, 0.98) 336deg,
+    rgba(255, 214, 190, 0.95) 348deg,
+    rgba(224, 122, 95, 0) 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: slotix-border-spin 6.5s linear infinite;
+  opacity: 0.85;
+  filter: drop-shadow(0 0 8px rgba(224, 122, 95, 0.85));
+  pointer-events: none;
+  z-index: 2;
+  transition: opacity 280ms ease;
+}
+
+.slotix-auth-card:hover::before,
+.slotix-auth-card:focus-within::before {
+  opacity: 1;
+  animation-duration: 2.8s;
+  filter: saturate(1.35) brightness(1.25);
+}
+
+.slotix-auth-card:hover::after,
+.slotix-auth-card:focus-within::after {
+  opacity: 1;
+  animation-duration: 2.8s;
+}
+
+.slotix-auth-card:hover,
+.slotix-auth-card:focus-within {
+  border-color: rgba(224, 122, 95, 0.38);
+  box-shadow:
+    0 44px 120px -50px rgba(0, 0, 0, 0.95),
+    0 0 0 1px rgba(224, 122, 95, 0.22),
+    0 0 64px -22px rgba(224, 122, 95, 0.7);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slotix-auth-card::before,
+  .slotix-auth-card::after {
+    animation: none !important;
+  }
+
+  .slotix-auth-card::before {
+    opacity: 0.45;
+  }
+
+  .slotix-auth-card::after {
+    opacity: 0.35;
+  }
+}
+
+/* ==========================================================================
+   Sidebar collapse / expand: one CSS width transition, no per-row animation
+   ========================================================================== */
+
+.slotix-sidebar-anim {
+  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Only during an active toggle so GPU memory is not held permanently. */
+.slotix-sidebar-toggling {
+  will-change: width;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slotix-sidebar-anim {
+    transition: none;
+  }
+}
+
+/* ==========================================================================
+   Unified metallic copper hover wash for buttons, tabs, controls and cards
+   ========================================================================== */
+
+:where(
+  button:not(:disabled):not([aria-disabled='true']),
+  a[href],
+  [role='button']:not([aria-disabled='true']),
+  [role='tab'],
+  [role='switch'],
+  [role='menuitem'],
+  [role='option'],
+  [class~='cursor-pointer']:not([aria-disabled='true']),
+  .slotix-nav-item,
+  .slotix-profile-tab,
+  .slotix-panel,
+  .slotix-tile,
+  .slotix-profile-card
+) {
+  position: relative;
+  isolation: isolate;
+}
+
+/* Soft translucent copper glass layer: sits above the background, below text. */
+:where(
+  button:not(:disabled):not([aria-disabled='true']),
+  a[href],
+  [role='button']:not([aria-disabled='true']),
+  [role='tab'],
+  [role='switch'],
+  [role='menuitem'],
+  [role='option'],
+  [class~='cursor-pointer']:not([aria-disabled='true']),
+  .slotix-nav-item,
+  .slotix-profile-tab,
+  .slotix-panel,
+  .slotix-tile,
+  .slotix-profile-card
+)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background:
+    radial-gradient(130% 130% at 8% 0%, rgba(255, 236, 222, 0.2), transparent 55%),
+    linear-gradient(
+      112deg,
+      rgba(242, 140, 107, 0.26) 0%,
+      rgba(224, 122, 95, 0.11) 46%,
+      rgba(242, 140, 107, 0.22) 100%
+    );
+  background-size: 170% 100%, 230% 100%;
+  background-position: 100% 0, 100% 0;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 232, 0.26),
+    inset 0 0 0 1px rgba(242, 140, 107, 0.14);
+  transition:
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-position 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Hover / keyboard focus reveals the wash and sweeps the sheen across. */
+:where(
+  button:not(:disabled):not([aria-disabled='true']),
+  a[href],
+  [role='button']:not([aria-disabled='true']),
+  [role='tab'],
+  [role='switch'],
+  [role='menuitem'],
+  [role='option'],
+  [class~='cursor-pointer']:not([aria-disabled='true']),
+  .slotix-nav-item,
+  .slotix-profile-tab
+):not([aria-current='page']):not([aria-pressed='true']):hover::before,
+:where(
+  button:not(:disabled):not([aria-disabled='true']),
+  a[href],
+  [role='button']:not([aria-disabled='true']),
+  [role='tab'],
+  [role='switch'],
+  [role='menuitem'],
+  [role='option'],
+  [class~='cursor-pointer']:not([aria-disabled='true']),
+  .slotix-nav-item,
+  .slotix-profile-tab
+):not([aria-current='page']):not([aria-pressed='true']):focus-visible::before {
+  opacity: 1;
+  background-position: 0% 0, 0% 0;
+}
+
+/* Selected controls keep their copper indicator and only get a light touch. */
+:where(
+  button,
+  [role='tab'],
+  [role='menuitem'],
+  .slotix-nav-item
+)[aria-current='page']:hover::before {
+  opacity: 0.35;
+  background-position: 0% 0, 0% 0;
+}
+
+/* Cards and tiles get a softer static wash on hover (no moving sweep). */
+:where(.slotix-panel, .slotix-tile, .slotix-profile-card):hover::before {
+  opacity: 0.72;
+  background-position: 50% 0, 50% 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(
+    button,
+    a[href],
+    [role='button'],
+    [role='tab'],
+    [role='switch'],
+    [role='menuitem'],
+    [role='option'],
+    [class~='cursor-pointer'],
+    .slotix-nav-item,
+    .slotix-profile-tab,
+    .slotix-panel,
+    .slotix-tile,
+    .slotix-profile-card
+  )::before {
+    transition: opacity 100ms linear;
+    background-position: 50% 0, 50% 0;
+  }
+
+  :where(
+    button:not(:disabled):not([aria-disabled='true']),
+    a[href],
+    [role='button']:not([aria-disabled='true']),
+    [role='tab'],
+    [role='switch'],
+    [role='menuitem'],
+    [role='option'],
+    [class~='cursor-pointer']:not([aria-disabled='true']),
+    .slotix-nav-item,
+    .slotix-profile-tab
+  ):hover::before,
+  :where(.slotix-panel, .slotix-tile, .slotix-profile-card):hover::before {
+    background-position: 50% 0, 50% 0;
   }
 }
