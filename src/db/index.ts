@@ -109,7 +109,7 @@ export const createPool = () => {
         // Drop idle clients well before a hosted pooler closes them, so a
         // closed socket is never handed to a new query.
         idleTimeoutMillis: 10_000,
-        connectionTimeoutMillis: 15000,
+        connectionTimeoutMillis: 5000,
         keepAlive: true,
         keepAliveInitialDelayMillis: 5_000,
       };
@@ -124,7 +124,7 @@ export const createPool = () => {
         application_name: 'slotix-ai',
         max: 10,
         idleTimeoutMillis: 10_000,
-        connectionTimeoutMillis: 15000,
+        connectionTimeoutMillis: 5000,
         keepAlive: true,
         keepAliveInitialDelayMillis: 5_000,
       };
