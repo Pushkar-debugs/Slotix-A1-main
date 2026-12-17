@@ -20,6 +20,8 @@ import { apiRequest } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../components/Toast';
 import { UpiPaymentPanel } from '../../components/UpiPaymentPanel';
+import { SlideToPay } from '../../components/SlideToPay';
+import { DriveOffConfirm } from '../../components/DriveOffConfirm';
 import { BookingRecord, ParkingLocation, Vehicle } from '../../types/slotix';
 import {
   openRazorpayTestCheckout,
@@ -73,6 +75,12 @@ export function BookingModal({
   const [step, setStep] = useState<'configure' | 'checkout' | 'paylater' | 'confirmed'>(
     'configure'
   );
+  // Details under the drive-off stage fade in once the car parks the badge.
+  const [confirmReveal, setConfirmReveal] = useState(false);
+
+  useEffect(() => {
+    if (step === 'confirmed' || step === 'paylater') setConfirmReveal(false);
+  }, [step]);
   // Pay Now keeps the Razorpay checkout; Pay Later collects the money at the desk.
   const [paymentMode, setPaymentMode] = useState<'now' | 'later'>('now');
   const [checkoutMethod, setCheckoutMethod] = useState<'razorpay' | 'upi'>('upi');
@@ -977,19 +985,17 @@ export function BookingModal({
                       {payLaterSubmitting ? 'Confirming…' : 'Pay Later'}
                     </button>
                     {checkoutMethod === 'razorpay' && (
-                    <button
-                      type="button"
+                    <SlideToPay
+                      label={`Slide to pay ${formatCurrency(
+                        paymentOrder.amountCents,
+                        paymentOrder.currency
+                      )}`}
+                      busyLabel="Verifying with Razorpay…"
+                      busy={submitting}
                       disabled={submitting || cancellingHold || !paymentOrder.gatewayConfigured}
-                      onClick={() => void handleVerifyPayment()}
-                      className="rounded-lg bg-[#e07a5f] hover:bg-[#f28c6b] px-5 py-2.5 text-sm font-bold text-[#090a0d] transition-colors cursor-pointer disabled:opacity-50"
-                    >
-                      {submitting
-                        ? 'Verifying with Razorpay...'
-                        : `Pay ${formatCurrency(
-                            paymentOrder.amountCents,
-                            paymentOrder.currency
-                          )} securely`}
-                    </button>
+                      onConfirm={() => void handleVerifyPayment()}
+                      className="w-full min-w-[240px] sm:w-64"
+                    />
                     )}
                   </div>
                 </div>
@@ -999,6 +1005,23 @@ export function BookingModal({
             {/* STEP 2b: PAY LATER CONFIRMATION */}
             {step === 'paylater' && pendingBooking && (
               <div className="space-y-5 py-1">
+                <DriveOffConfirm
+                  bookingRef={pendingBooking.bookingRef}
+                  slotCode={pendingBooking.slotCode}
+                  vehicleLabel={selectedVehicle?.plateNumber}
+                  title="Slot Reserved"
+                  subtitle="Booking confirmed · Pay at facility"
+                  pendingLabel="Reserving your slot…"
+                  onComplete={() => setConfirmReveal(true)}
+                />
+
+                {confirmReveal && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                  className="space-y-5"
+                >
                 <div className="text-center space-y-2">
                   <div className="inline-flex items-center gap-2 text-amber-300 font-semibold text-sm">
                     <Clock className="w-5 h-5" /> Booking Confirmed · Pay at Facility
@@ -1054,12 +1077,31 @@ export function BookingModal({
                     Done
                   </button>
                 </div>
+                </motion.div>
+                )}
               </div>
             )}
 
             {/* STEP 3: CONFIRMED PASS */}
             {step === 'confirmed' && pendingBooking && (
               <div className="text-center space-y-5 py-2">
+                <DriveOffConfirm
+                  bookingRef={pendingBooking.bookingRef}
+                  slotCode={pendingBooking.slotCode}
+                  vehicleLabel={selectedVehicle?.plateNumber}
+                  title="Booking Confirmed"
+                  subtitle="Slot reserved · Payment verified"
+                  pendingLabel="Confirming booking…"
+                  onComplete={() => setConfirmReveal(true)}
+                />
+
+                {confirmReveal && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                  className="space-y-5"
+                >
                 <div className="inline-flex items-center gap-2 text-[#f28c6b] font-semibold text-sm">
                   <CheckCircle2 className="w-5 h-5" />
                   Booking Confirmed &amp; Payment Verified
@@ -1113,6 +1155,8 @@ export function BookingModal({
                     Done
                   </button>
                 </div>
+                </motion.div>
+                )}
               </div>
             )}
           </div>

@@ -33,6 +33,7 @@ import { apiRequest } from '../../services/api';
 import { useToast } from '../../components/Toast';
 import { useAuth } from '../../context/AuthContext';
 import { DashboardSkeleton } from '../../components/ui/SlotixUI';
+import { HoldToDelete } from '../../components/HoldToDelete';
 import {
   PaymentRecord,
   SupportReport,
@@ -45,6 +46,17 @@ import { AdminDashboardPanels } from '../dashboards/AdminDashboardPanels';
 import { ReportsAnalyticsView } from '../reports/ReportsAnalyticsView';
 import { AvatarEditor } from '../../components/ProfileAvatar';
 import { UpiSettingsForm } from '../../components/UpiSettingsForm';
+import { useDemoSimulation } from '../../context/DemoSimulationContext';
+import {
+  DEMO_ADMIN_ASSIGNMENTS,
+  DEMO_ADMIN_DASHBOARD,
+  DEMO_ADMIN_FEEDBACK,
+  DEMO_ADMIN_FINANCE,
+  DEMO_ADMIN_LOCATIONS,
+  DEMO_ADMIN_SUPPORT_REPORTS,
+  DEMO_ADMIN_TRANSACTIONS,
+  DEMO_ADMIN_USERS,
+} from '../../lib/demoData';
 
 const settingsInputClass =
   'w-full rounded-lg border border-white/[0.08] bg-[#0f1117] px-3 py-2 text-xs text-[#f8fafc] placeholder:text-[#64748b] outline-none transition-colors focus:border-[#e07a5f] focus:ring-2 focus:ring-[#e07a5f]/20';
@@ -183,12 +195,13 @@ export function AdminWorkspace({
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  const [dashboard, setDashboard] = useState<AdminDashboardData | null>(null);
-  const [users, setUsers] = useState<UserProfile[]>([]);
-  const [assignments, setAssignments] = useState<ManagerAssignmentRow[]>([]);
+  const { demoMode } = useDemoSimulation();
+  const [realDashboard, setDashboard] = useState<AdminDashboardData | null>(null);
+  const [realUsers, setUsers] = useState<UserProfile[]>([]);
+  const [realAssignments, setAssignments] = useState<ManagerAssignmentRow[]>([]);
   const [managerFacility, setManagerFacility] = useState<AdminFacility | null>(null);
-  const [locations, setLocations] = useState<AdminLocationRow[]>([]);
-  const [financeSummary, setFinanceSummary] = useState({
+  const [realLocations, setLocations] = useState<AdminLocationRow[]>([]);
+  const [realFinanceSummary, setFinanceSummary] = useState({
     verifiedGrossCents: 0,
     refundedCents: 0,
     pendingCents: 0,
@@ -198,9 +211,18 @@ export function AdminWorkspace({
   });
   const [financeFilter, setFinanceFilter] = useState<'all' | 'cash' | 'online' | 'pending'>('all');
   const [userPage, setUserPage] = useState(1);
-  const [transactions, setTransactions] = useState<PaymentRecord[]>([]);
-  const [supportReports, setSupportReports] = useState<SupportReport[]>([]);
-  const [feedback, setFeedback] = useState<Array<{ id: number; rating: number; comment: string; createdAt: string; bookingRef?: string; customerName?: string; locationName?: string }>>([]);
+  const [realTransactions, setTransactions] = useState<PaymentRecord[]>([]);
+  const [realSupportReports, setSupportReports] = useState<SupportReport[]>([]);
+  const [realFeedback, setFeedback] = useState<Array<{ id: number; rating: number; comment: string; createdAt: string; bookingRef?: string; customerName?: string; locationName?: string }>>([]);
+  // Demo Mode swaps the whole console to read-only sample rows.
+  const dashboard = demoMode ? DEMO_ADMIN_DASHBOARD : realDashboard;
+  const users = demoMode ? DEMO_ADMIN_USERS : realUsers;
+  const assignments = demoMode ? DEMO_ADMIN_ASSIGNMENTS : realAssignments;
+  const locations = demoMode ? DEMO_ADMIN_LOCATIONS : realLocations;
+  const financeSummary = demoMode ? DEMO_ADMIN_FINANCE : realFinanceSummary;
+  const transactions = demoMode ? DEMO_ADMIN_TRANSACTIONS : realTransactions;
+  const supportReports = demoMode ? DEMO_ADMIN_SUPPORT_REPORTS : realSupportReports;
+  const feedback = demoMode ? DEMO_ADMIN_FEEDBACK : realFeedback;
   const [resolutionDrafts, setResolutionDrafts] = useState<Record<number, string>>({});
 
   // Manager creation form (name + email + password)
@@ -721,15 +743,15 @@ export function AdminWorkspace({
                         {a.locationName})
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      disabled={busyKey === `revoke-${a.id}`}
-                      onClick={() => void handleRevokeAssignment(a.id)}
-                      className="p-2 rounded-lg text-[#94a3b8] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
-                      aria-label="Revoke assignment"
+                    <HoldToDelete
+                      onConfirm={() => void handleRevokeAssignment(a.id)}
+                      busy={busyKey === `revoke-${a.id}`}
+                      idleLabel="Hold to delete"
+                      aria-label="Hold to delete manager assignment"
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500/25 bg-rose-500/[0.06] px-2 py-1.5 text-[11px] font-medium text-rose-300 hover:bg-rose-500/15 cursor-pointer disabled:opacity-50"
                     >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </HoldToDelete>
                   </div>
                 ))
               )}
@@ -897,7 +919,7 @@ export function AdminWorkspace({
                     <motion.span
                       layout
                       layoutId="admin-settings-pill"
-                      transition={{ type: 'spring', stiffness: 420, damping: 34, mass: 0.8 }}
+                      transition={{ type: 'spring', stiffness: 520, damping: 30, mass: 0.65 }}
                       className="slotix-subtab-pill"
                       aria-hidden="true"
                     />

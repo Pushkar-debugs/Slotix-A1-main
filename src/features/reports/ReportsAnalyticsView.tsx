@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import NumberFlow from '@number-flow/react';
 import {
   Area,
   AreaChart,
@@ -36,7 +35,7 @@ import {
 } from 'lucide-react';
 import { PlateBadge } from '../../components/PlateBadge';
 import { useToast } from '../../components/Toast';
-import { EmptyState, Sparkline } from '../../components/ui/SlotixUI';
+import { AnimatedNumber, EmptyState, Sparkline } from '../../components/ui/SlotixUI';
 import { formatCurrency, formatDateTime } from '../../utils/format';
 import {
   ExportableReport,
@@ -140,11 +139,23 @@ function InsightBadge({ tone, children }: { tone: Tone; children: React.ReactNod
   );
 }
 
-function MiniStat({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
+function MiniStat({
+  label,
+  value,
+  hint,
+  formatValue,
+}: {
+  label: string;
+  value: React.ReactNode;
+  hint?: string;
+  formatValue?: (n: number) => string;
+}) {
   return (
     <div className="rounded-lg border border-white/[0.06] bg-[#1a1e28]/70 px-2.5 py-1.5">
       <div className="text-[9.5px] font-medium uppercase tracking-[0.08em] text-[#64748b]">{label}</div>
-      <div className="mt-0.5 font-mono text-[12px] font-semibold text-[#f8fafc] tabular-nums">{value}</div>
+      <div className="mt-0.5 font-mono text-[12px] font-semibold text-[#f8fafc] tabular-nums">
+        {typeof value === 'number' ? <AnimatedNumber value={value} format={formatValue} /> : value}
+      </div>
       {hint && <div className="text-[9.5px] text-[#64748b] tabular-nums">{hint}</div>}
     </div>
   );
@@ -332,8 +343,8 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
                 {active && (
                   <motion.span
                     layoutId="reports-range-pill"
-                    transition={reducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 420, damping: 34 }}
-                    className="absolute inset-0 rounded-lg bg-[#e07a5f]"
+                    transition={reducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 520, damping: 30, mass: 0.65 }}
+                    className="absolute inset-0 rounded-lg bg-[linear-gradient(180deg,#f28c6b,#e07a5f)] shadow-[inset_0_1px_0_rgba(255,240,232,0.45),0_8px_20px_-10px_rgba(224,122,95,0.7)]"
                     aria-hidden="true"
                   />
                 )}
@@ -431,7 +442,7 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
             delta={data.kpi.deltas.sessions}
             spark={data.kpi.spark.sessions}
           >
-            <NumberFlow value={data.kpi.sessions} locales="en-IN" />
+            <AnimatedNumber value={data.kpi.sessions} />
           </KpiCard>
           <KpiCard
             label="Average Occupancy Rate"
@@ -440,11 +451,7 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
             delta={data.kpi.deltas.occupancy ?? 3.1}
             spark={data.kpi.spark.occupancy}
           >
-            <NumberFlow
-              value={data.kpi.occupancy}
-              locales="en-IN"
-              format={{ maximumFractionDigits: 1, minimumFractionDigits: 1 }}
-            />
+            <AnimatedNumber value={data.kpi.occupancy} format={(n) => n.toFixed(1)} />
             <span className="ml-0.5 text-base font-semibold text-[#94a3b8]">%</span>
           </KpiCard>
           <KpiCard
@@ -454,10 +461,9 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
             delta={data.kpi.deltas.revenue}
             spark={data.kpi.spark.revenue}
           >
-            <NumberFlow
+            <AnimatedNumber
               value={Math.round(data.kpi.revenueCents / 100)}
-              locales="en-IN"
-              format={{ style: 'currency', currency: 'INR', maximumFractionDigits: 0 }}
+              format={(n) => formatCurrency(Math.round(n * 100))}
             />
           </KpiCard>
           <KpiCard
@@ -469,7 +475,7 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
             pulse={data.kpi.overstays > 0}
             hint={`${formatCurrency(data.overstay.estimatedFeeCents)} estimated fees`}
           >
-            <NumberFlow value={data.kpi.overstays} locales="en-IN" />
+            <AnimatedNumber value={data.kpi.overstays} />
           </KpiCard>
         </div>
       )}
@@ -492,9 +498,10 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
             >
               {active && (
                 <motion.span
+                  layout
                   layoutId="reports-category-pill"
-                  transition={reducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 420, damping: 34 }}
-                  className="absolute inset-0 rounded-full border border-[#e07a5f]/25 bg-[#e07a5f]/10"
+                  transition={reducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 520, damping: 30, mass: 0.65 }}
+                  className="absolute inset-0 rounded-full border border-[#e07a5f]/40 bg-[linear-gradient(180deg,rgba(255,238,228,0.14),transparent_45%),rgba(224,122,95,0.16)] shadow-[inset_0_1px_0_rgba(255,240,232,0.32),0_8px_20px_-12px_rgba(224,122,95,0.55)] backdrop-blur-md"
                   aria-hidden="true"
                 />
               )}
@@ -800,8 +807,8 @@ function DailyChart({ data }: { data: ReportsDataset }) {
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-3 gap-2">
-        <MiniStat label="Check-ins" value={checkIns.toLocaleString('en-IN')} />
-        <MiniStat label="Peak parked" value={peak.toLocaleString('en-IN')} />
+        <MiniStat label="Check-ins" value={checkIns} />
+        <MiniStat label="Peak parked" value={peak} />
         <MiniStat label="Avg stay" value={`${Math.floor(avgStay / 60)}h ${avgStay % 60}m`} />
       </div>
       <div className="h-[210px] w-full sm:h-[228px]">
@@ -876,11 +883,15 @@ function WeeklyChart({ data }: { data: ReportsDataset }) {
       <div className="grid grid-cols-2 gap-2">
         <MiniStat
           label="Weekday avg"
-          value={`${Math.round(data.weekly.reduce((sum, row) => sum + row.weekday, 0) / Math.max(1, data.weekly.length))}%`}
+          value={Math.round(
+            data.weekly.reduce((sum, row) => sum + row.weekday, 0) /
+              Math.max(1, data.weekly.length)
+          )}
+          formatValue={(n) => `${Math.round(n)}%`}
         />
         <MiniStat
           label="Peak slots"
-          value={Math.max(...data.weekly.map((row) => row.peakSlots)).toLocaleString('en-IN')}
+          value={Math.max(...data.weekly.map((row) => row.peakSlots))}
         />
       </div>
       <div className="h-[210px] w-full sm:h-[228px]">
@@ -951,8 +962,16 @@ function MonthlyChart({ data }: { data: ReportsDataset }) {
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-3 gap-2">
-        <MiniStat label="Gross revenue" value={formatCurrency(Math.round(total * 100))} />
-        <MiniStat label="Avg ticket" value={formatCurrency(avgTicket * 100)} />
+        <MiniStat
+          label="Gross revenue"
+          value={Math.round(total * 100)}
+          formatValue={(n) => formatCurrency(Math.round(n))}
+        />
+        <MiniStat
+          label="Avg ticket"
+          value={Math.round(avgTicket * 100)}
+          formatValue={(n) => formatCurrency(Math.round(n))}
+        />
         <MiniStat label="Best month" value={rows.reduce((best, row) => (row.revenue > best.revenue ? row : best), rows[0])?.month ?? '—'} />
       </div>
       <div className="h-[210px] w-full sm:h-[228px]">
@@ -1226,11 +1245,12 @@ function EntryExitChart({
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-3 gap-2">
-        <MiniStat label="Entries" value={data.entryExitTotals.entries.toLocaleString('en-IN')} />
-        <MiniStat label="Exits" value={data.entryExitTotals.exits.toLocaleString('en-IN')} />
+        <MiniStat label="Entries" value={data.entryExitTotals.entries} />
+        <MiniStat label="Exits" value={data.entryExitTotals.exits} />
         <MiniStat
           label="Currently in-lot"
-          value={`${data.entryExitTotals.net >= 0 ? '+' : ''}${data.entryExitTotals.net.toLocaleString('en-IN')}`}
+          value={data.entryExitTotals.net}
+          formatValue={(n) => `${n >= 0 ? '+' : ''}${Math.round(n).toLocaleString('en-IN')}`}
           hint="net vehicles"
         />
       </div>
@@ -1441,8 +1461,16 @@ function OverstayCard({
             </ResponsiveContainer>
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <MiniStat label="Total overstay time" value={`${Math.round(data.overstay.totalMinutes / 60)}h`} />
-            <MiniStat label="Estimated fees" value={formatCurrency(data.overstay.estimatedFeeCents)} />
+            <MiniStat
+              label="Total overstay time"
+              value={Math.round(data.overstay.totalMinutes / 60)}
+              formatValue={(n) => `${Math.round(n)}h`}
+            />
+            <MiniStat
+              label="Estimated fees"
+              value={data.overstay.estimatedFeeCents}
+              formatValue={(n) => formatCurrency(Math.round(n))}
+            />
           </div>
         </div>
 

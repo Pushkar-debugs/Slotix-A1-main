@@ -11,6 +11,8 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
+import { useDemoSimulation } from '../../context/DemoSimulationContext';
+import { DEMO_SA_LOCATION_OPTIONS, DEMO_SA_USERS } from '../../lib/demoData';
 import { SaLocationOption, SaUser } from './types';
 import {
   CardHeader,
@@ -47,8 +49,11 @@ interface UserRoleAdminProps {
 }
 
 export function UserRoleAdmin({ locationFilter }: UserRoleAdminProps) {
-  const [users, setUsers] = useState<SaUser[]>([]);
-  const [locations, setLocations] = useState<SaLocationOption[]>([]);
+  const { demoMode } = useDemoSimulation();
+  const [realUsers, setUsers] = useState<SaUser[]>([]);
+  const [realLocations, setLocations] = useState<SaLocationOption[]>([]);
+  const users = demoMode ? DEMO_SA_USERS : realUsers;
+  const locations = demoMode ? DEMO_SA_LOCATION_OPTIONS : realLocations;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);

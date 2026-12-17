@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   BarChart3,
@@ -31,6 +31,7 @@ import { ROLE_HOME_NAV, ROLE_SECTION } from '../lib/roleAccess';
 import { CommandPalette, PaletteDestination } from './CommandPalette';
 import { TopNavbar } from './TopNavbar';
 import { ProfileAvatar } from './ProfileAvatar';
+import { useDemoSimulation } from '../context/DemoSimulationContext';
 
 export type ShellNavId =
   | 'discover'
@@ -107,6 +108,10 @@ interface AppShellProps {
   onOpenAuthModal: () => void;
   onLogout: () => void;
   onSwitchAdminRole: (role: AppRole) => void;
+  /** Hides the brand marks while the welcome logo glides into the sidebar slot. */
+  brandSlotHidden?: boolean;
+  /** Plays a short settle animation while the login overlay fades out. */
+  entryReveal?: boolean;
   children: React.ReactNode;
 }
 
@@ -122,6 +127,8 @@ export function AppShell({
   onOpenAuthModal,
   onLogout,
   onSwitchAdminRole,
+  brandSlotHidden = false,
+  entryReveal = false,
   children,
 }: AppShellProps) {
   // Auto-collapse sidebar on tablet (768px–1279px) and expand on desktop (1280px+)
@@ -130,6 +137,49 @@ export function AppShell({
   const [collapsed, setCollapsed] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 1280 && Boolean(profile) : false
   );
+  // will-change is applied only while the width transition is running.
+  const [sidebarToggling, setSidebarToggling] = useState(false);
+  const sidebarToggleTimer = useRef<number | null>(null);
+  const toggleSidebar = () => {
+    setSidebarToggling(true);
+    if (sidebarToggleTimer.current) window.clearTimeout(sidebarToggleTimer.current);
+    sidebarToggleTimer.current = window.setTimeout(() => {
+      setSidebarToggling(false);
+      sidebarToggleTimer.current = null;
+    }, 240);
+    setCollapsed((prev) => !prev);
+  };
+  useEffect(
+    () => () => {
+      if (sidebarToggleTimer.current) window.clearTimeout(sidebarToggleTimer.current);
+    },
+    []
+  );
+  const { demoMode, toggle: toggleDemoMode } = useDemoSimulation();
+  const brandClickTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (brandClickTimer.current) window.clearTimeout(brandClickTimer.current);
+    },
+    []
+  );
+  // Single click navigates home after a short delay; double-click cancels it
+  // and toggles Demo Mode instead.
+  const handleBrandClick = () => {
+    if (brandClickTimer.current) window.clearTimeout(brandClickTimer.current);
+    brandClickTimer.current = window.setTimeout(() => {
+      brandClickTimer.current = null;
+      handleNavClick(homeNav);
+    }, 220);
+  };
+  const handleBrandDoubleClick = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    if (brandClickTimer.current) {
+      window.clearTimeout(brandClickTimer.current);
+      brandClickTimer.current = null;
+    }
+    toggleDemoMode();
+  };
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Tooltip for a collapsed rail icon. Fixed positioned so the rail cannot clip it.
@@ -434,17 +484,42 @@ export function AppShell({
   );
 
   const reducedMotion = useReducedMotion();
+  const sidebarEase = [0.22, 1, 0.36, 1] as const;
+  // Labels only fade and slide: opacity/transform stay off the layout path.
+  const labelTransition = reducedMotion
+    ? { duration: 0 }
+    : { duration: 0.14, ease: sidebarEase };
+  // One persistent indicator glides across all items, including group rows.
+  const navInnerRef = useRef<HTMLDivElement | null>(null);
+  const navItemRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const [navIndicator, setNavIndicator] = useState<{ top: number; height: number } | null>(null);
+  const measureNavIndicator = useCallback(() => {
+    const inner = navInnerRef.current;
+    const activeEl = navItemRefs.current.get(activeNav);
+    if (!inner || !activeEl || !activeEl.isConnected) return;
+    if (activeEl.offsetWidth <= 0 || activeEl.offsetHeight <= 0) return;
+    const next = { top: activeEl.offsetTop, height: activeEl.offsetHeight };
+    setNavIndicator((prev) =>
+      prev && Math.abs(prev.top - next.top) < 0.5 && Math.abs(prev.height - next.height) < 0.5
+        ? prev
+        : next
+    );
+  }, [activeNav]);
+  useLayoutEffect(() => {
+    measureNavIndicator();
+  }, [measureNavIndicator, collapsed, openGroups, effectiveRole]);
+  useEffect(() => {
+    window.addEventListener('resize', measureNavIndicator);
+    return () => window.removeEventListener('resize', measureNavIndicator);
+  }, [measureNavIndicator]);
+
+  // Fast leading pill (~220ms) plus a softer trail that stretches and catches up.
   const activeSpring = reducedMotion
     ? { duration: 0 }
-    : { type: 'spring' as const, stiffness: 420, damping: 34, mass: 0.8 };
-  // Labels cross-fade instead of squishing while the rail changes width.
-  const labelFade = reducedMotion
-    ? {}
-    : {
-        initial: { opacity: 0, x: -6 },
-        animate: { opacity: 1, x: 0 },
-        transition: { duration: 0.14, ease: [0.22, 1, 0.36, 1] as const },
-      };
+    : { type: 'spring' as const, stiffness: 380, damping: 32, mass: 0.8 };
+  const trailSpring = reducedMotion
+    ? { duration: 0 }
+    : { type: 'spring' as const, stiffness: 270, damping: 22, mass: 0.8 };
 
   /** One sidebar row. The shared layout ids glide the pill between sections. */
   const renderNavItem = (
@@ -465,6 +540,11 @@ export function AppShell({
     return (
       <motion.button
         key={item.id}
+        ref={(element) => {
+          if (scope !== 'desktop') return;
+          if (element) navItemRefs.current.set(item.id, element);
+          else navItemRefs.current.delete(item.id);
+        }}
         type="button"
         whileTap={reducedMotion ? undefined : { scale: 0.985 }}
         aria-current={active ? 'page' : undefined}
@@ -474,29 +554,34 @@ export function AppShell({
         onMouseLeave={() => setRailTooltip(null)}
         onFocus={(event) => showRailTip(event.currentTarget)}
         onBlur={() => setRailTooltip(null)}
-        className={`slotix-nav-item group relative flex w-full items-center whitespace-nowrap rounded-lg font-medium slotix-transition cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e07a5f] ${
-          primary ? 'text-sm' : 'text-[13px]'
-        } ${
-          compact ? 'h-10 justify-center px-0' : primary ? 'h-10 gap-3 px-3' : 'h-9 gap-3 px-3'
+        className={`slotix-nav-item group relative flex w-full items-center gap-3 overflow-hidden whitespace-nowrap rounded-lg pl-[15px] pr-3 font-medium cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e07a5f] ${
+          primary || compact ? 'h-10' : 'h-9'
         } ${
           active
             ? 'text-[#f8fafc]'
             : 'text-[#94a3b8] hover:bg-[#1a1e28] hover:text-white'
         }`}
       >
-        {active && (
+        {active && scope === 'mobile' && (
           <>
+            <motion.span
+              layout
+              layoutId={`sidebar-active-trail-${scope}`}
+              transition={trailSpring}
+              className="pointer-events-none absolute inset-0 rounded-lg bg-[#e07a5f]/20 blur-[5px]"
+              aria-hidden="true"
+            />
             <motion.span
               layout
               layoutId={`sidebar-active-bg-${scope}`}
               transition={activeSpring}
-              className="slotix-nav-active slotix-nav-pill absolute inset-0 rounded-lg border border-[#e07a5f]/25 bg-[#e07a5f]/10"
+              className="slotix-nav-active slotix-nav-pill pointer-events-none absolute inset-0 rounded-lg border"
               aria-hidden="true"
             />
             <motion.span
               layoutId={`sidebar-active-bar-${scope}`}
               transition={activeSpring}
-              className="absolute inset-y-[7px] left-0 w-[3px] rounded-r-full bg-[#e07a5f]"
+              className="pointer-events-none absolute inset-y-[7px] left-0 w-[3px] rounded-r-full bg-[#e07a5f] shadow-[0_0_10px_rgba(224,122,95,0.7)]"
               aria-hidden="true"
             />
           </>
@@ -507,23 +592,29 @@ export function AppShell({
             compact ? '' : 'group-hover:translate-x-[2px]'
           } ${active ? 'text-[#e07a5f]' : 'text-[#94a3b8] group-hover:text-white'}`}
         />
-        {!compact && (
-          <motion.span
-            {...labelFade}
-            className="relative z-10 flex min-w-0 flex-1 items-center gap-2"
-          >
-            <span className="truncate">{item.label}</span>
-          </motion.span>
-        )}
+        <motion.span
+          initial={false}
+          animate={{ opacity: compact ? 0 : 1, x: compact ? -4 : 0 }}
+          transition={labelTransition}
+          aria-hidden={compact ? true : undefined}
+          className="relative z-10 flex min-w-0 flex-1 items-center overflow-hidden whitespace-nowrap"
+        >
+          <span className="truncate">{item.label}</span>
+        </motion.span>
       </motion.button>
     );
   };
 
   /** Group rows, with a guided subsection label (Operations, AI & Security…). */
-  const renderGroupChildren = (items: NavItem[], scope: 'desktop' | 'mobile') => {
+  const renderGroupChildren = (
+    items: NavItem[],
+    scope: 'desktop' | 'mobile',
+    compact = false
+  ) => {
     let currentSection: string | undefined;
     return items.map((item) => {
-      const heading = item.section && item.section !== currentSection ? item.section : null;
+      const heading =
+        !compact && item.section && item.section !== currentSection ? item.section : null;
       if (item.section) currentSection = item.section;
       return (
         <React.Fragment key={item.id}>
@@ -537,7 +628,7 @@ export function AppShell({
               </span>
             </div>
           )}
-          {renderNavItem(item, false, scope)}
+          {renderNavItem(item, compact, scope)}
         </React.Fragment>
       );
     });
@@ -548,6 +639,10 @@ export function AppShell({
       className="obs-scroll flex-1 overflow-y-auto overflow-x-hidden px-3 py-3"
       aria-label="Main navigation"
     >
+      <div
+        ref={scope === 'desktop' ? navInnerRef : undefined}
+        className="relative"
+      >
       {/* Role-owned destinations only: other roles render nothing here. */}
       {visiblePrimaryItems.length > 0 && (
         <>
@@ -566,62 +661,81 @@ export function AppShell({
         const isGroupActive = group.items.some((i) => i.id === activeNav);
         const isExpanded = openGroups[group.id];
 
-        // Collapsed rail: icons stay reachable and sections split on a hairline.
-        if (compact) {
-          return (
-            <div key={group.id}>
-              <div className="mx-auto my-2 h-px w-6 bg-white/[0.07]" aria-hidden="true" />
-              <div className="space-y-0.5">
-                {group.items.map((item) => renderNavItem(item, true, scope))}
-              </div>
-            </div>
-          );
-        }
-
         return (
           <div key={group.id} className="mt-1">
-            <button
-              type="button"
-              aria-expanded={isExpanded}
-              aria-controls={`sidebar-section-${group.id}-${scope}`}
-              onClick={() => toggleGroup(group.id)}
-              className={`flex h-8 w-full items-center justify-between gap-2 rounded-lg px-2 text-[11px] font-semibold uppercase tracking-[0.08em] slotix-transition cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e07a5f] ${
-                isGroupActive ? 'text-[#e07a5f]' : 'text-[#94a3b8]/80 hover:text-[#f8fafc]'
-              }`}
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <GroupIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                <span className="truncate">{group.label}</span>
-              </span>
-              <motion.span
-                animate={{ rotate: isExpanded ? 180 : 0 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className="shrink-0"
-                aria-hidden="true"
+            {/* Group header: full row when wide, hairline divider on the rail. */}
+            {compact ? (
+              <div className="mx-auto my-2 h-px w-6 bg-white/[0.07]" aria-hidden="true" />
+            ) : (
+              <button
+                type="button"
+                aria-expanded={isExpanded}
+                aria-controls={`sidebar-section-${group.id}-${scope}`}
+                onClick={() => toggleGroup(group.id)}
+                className={`flex h-8 w-full items-center justify-between gap-2 rounded-lg px-2 text-[11px] font-semibold uppercase tracking-[0.08em] slotix-transition cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e07a5f] ${
+                  isGroupActive ? 'text-[#e07a5f]' : 'text-[#94a3b8]/80 hover:text-[#f8fafc]'
+                }`}
               >
-                <ChevronDown className="h-3.5 w-3.5" />
-              </motion.span>
-            </button>
-
-            <AnimatePresence initial={false}>
-              {isExpanded && (
-                <motion.div
-                  id={`sidebar-section-${group.id}-${scope}`}
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: 'auto', opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                  className="overflow-hidden"
+                <span className="flex min-w-0 items-center gap-2">
+                  <GroupIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                  <span className="truncate whitespace-nowrap">{group.label}</span>
+                </span>
+                <motion.span
+                  animate={{ rotate: isExpanded ? 180 : 0 }}
+                  transition={{ duration: 0.2, ease: sidebarEase }}
+                  className="shrink-0"
+                  aria-hidden="true"
                 >
-                  <div className="space-y-0.5 pt-1">
-                    {renderGroupChildren(group.items, scope)}
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </motion.span>
+              </button>
+            )}
+
+            {(compact || isExpanded) && (
+              <div id={`sidebar-section-${group.id}-${scope}`} className="overflow-hidden">
+                <div className={`space-y-0.5 ${compact ? '' : 'pt-1'}`}>
+                  {renderGroupChildren(group.items, scope, compact)}
+                </div>
+              </div>
+            )}
           </div>
         );
       })}
+
+      {/* Single persistent active indicator: glides between every sidebar row. */}
+      {scope === 'desktop' && navIndicator && (
+        <>
+          <motion.span
+            aria-hidden="true"
+            initial={false}
+            animate={{ y: navIndicator.top, height: navIndicator.height }}
+            transition={trailSpring}
+            style={{ position: 'absolute', left: 0, right: 0, top: 0 }}
+            className="pointer-events-none z-[1] rounded-lg bg-[#e07a5f]/20 blur-[5px]"
+          />
+          <motion.span
+            aria-hidden="true"
+            layoutId="sidebar-active-glide"
+            initial={false}
+            animate={{ y: navIndicator.top, height: navIndicator.height }}
+            transition={activeSpring}
+            style={{ position: 'absolute', left: 0, right: 0, top: 0 }}
+            className="slotix-nav-active slotix-nav-pill pointer-events-none z-[1] rounded-lg border"
+          />
+          <motion.span
+            aria-hidden="true"
+            initial={false}
+            animate={{
+              y: navIndicator.top + 7,
+              height: Math.max(0, navIndicator.height - 14),
+            }}
+            transition={activeSpring}
+            style={{ position: 'absolute', left: 0, width: 3, top: 0 }}
+            className="pointer-events-none z-[2] rounded-r-full bg-[#e07a5f] shadow-[0_0_10px_rgba(224,122,95,0.7)]"
+          />
+        </>
+      )}
+      </div>
     </nav>
   );
 
@@ -634,36 +748,48 @@ export function AppShell({
 
   /** Pinned footer: identity, role pill and a quiet sign-out. */
   const renderAccountDock = (compact: boolean) => (
-    <div className="shrink-0 border-t border-white/[0.07] bg-[#0f1117]/55 p-2.5 backdrop-blur-xl">
+    <div className="shrink-0 border-t border-white/[0.07] bg-[#101218]/90 p-2.5">
       {profile ? (
         <>
           <div
             title={compact ? `${profile.fullName} · ${roleLabel}` : undefined}
-            className={`flex items-center gap-2.5 ${compact ? 'justify-center' : ''}`}
+            className={`flex items-center overflow-hidden ${compact ? 'justify-center' : ''}`}
           >
-            <ProfileAvatar profile={profile} className="h-8 w-8 text-[11px]" />
-            {!compact && (
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[12.5px] font-medium text-[#f8fafc]">
-                  {profile.fullName}
-                </div>
-                <span className="mt-0.5 inline-flex truncate rounded-full border border-white/[0.08] bg-[#1a1e28] px-1.5 py-px text-[10px] font-medium text-[#94a3b8]">
-                  {roleLabel}
-                </span>
+            <ProfileAvatar profile={profile} className="h-8 w-8 shrink-0 text-[11px]" />
+            <motion.div
+              initial={false}
+              animate={{ opacity: compact ? 0 : 1, x: compact ? -4 : 0 }}
+              transition={labelTransition}
+              aria-hidden={compact ? true : undefined}
+              className={`min-w-0 overflow-hidden ${compact ? 'w-0' : 'ml-2.5 flex-1'}`}
+            >
+              <div className="truncate whitespace-nowrap text-[12.5px] font-medium text-[#f8fafc]">
+                {profile.fullName}
               </div>
-            )}
+              <span className="mt-0.5 inline-flex rounded-full border border-white/[0.08] bg-[#1a1e28] px-1.5 py-px text-[10px] font-medium whitespace-nowrap text-[#94a3b8]">
+                {roleLabel}
+              </span>
+            </motion.div>
           </div>
           <button
             type="button"
             onClick={onLogout}
             aria-label="Sign out"
             title={compact ? 'Sign out' : undefined}
-            className={`mt-2 flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[12px] font-medium text-[#94a3b8] hover:bg-rose-500/10 hover:text-rose-400 focus-visible:bg-rose-500/10 focus-visible:text-rose-400 slotix-transition cursor-pointer ${
-              compact ? 'justify-center px-0' : ''
+            className={`mt-2 flex w-full items-center overflow-hidden rounded-lg py-1.5 text-[12px] font-medium text-[#94a3b8] hover:bg-rose-500/10 hover:text-rose-400 focus-visible:bg-rose-500/10 focus-visible:text-rose-400 cursor-pointer ${
+              compact ? 'justify-center px-0' : 'gap-2 px-2'
             }`}
           >
             <LogOut className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-            {!compact && <span>Sign Out</span>}
+            <motion.span
+              initial={false}
+              animate={{ opacity: compact ? 0 : 1, x: compact ? -4 : 0 }}
+              transition={labelTransition}
+              aria-hidden={compact ? true : undefined}
+              className={`overflow-hidden whitespace-nowrap ${compact ? 'w-0' : ''}`}
+            >
+              Sign Out
+            </motion.span>
           </button>
         </>
       ) : (
@@ -671,64 +797,89 @@ export function AppShell({
           type="button"
           onClick={onOpenAuthModal}
           title="Sign in"
-          className={`flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-[#e07a5f] text-xs font-medium text-[#140c09] hover:bg-[#f28c6b] slotix-press cursor-pointer ${
-            compact ? 'px-0' : 'px-3'
+          className={`flex h-9 w-full items-center justify-center overflow-hidden rounded-lg bg-[#e07a5f] text-xs font-medium text-[#140c09] hover:bg-[#f28c6b] slotix-press cursor-pointer ${
+            compact ? 'gap-0 px-0' : 'gap-2 px-3'
           }`}
         >
           <LogIn className="h-4 w-4 shrink-0" />
-          {!compact && <span>Sign in</span>}
+          <motion.span
+            initial={false}
+            animate={{ opacity: compact ? 0 : 1, x: compact ? -4 : 0 }}
+            transition={labelTransition}
+            aria-hidden={compact ? true : undefined}
+            className={`overflow-hidden whitespace-nowrap ${compact ? 'w-0' : ''}`}
+          >
+            Sign in
+          </motion.span>
         </button>
       )}
     </div>
   );
 
   return (
-    <div className="min-h-screen flex bg-[#090a0d] text-[#f8fafc] overflow-x-clip">
+    <div
+      className={`min-h-screen flex bg-[#090a0d] text-[#f8fafc] overflow-x-clip ${
+        entryReveal ? 'slotix-entry-reveal' : ''
+      }`}
+    >
       {/* Single Consolidated Primary Vertical Sidebar (Desktop & Tablet) */}
-      <motion.aside
-        initial={false}
-        animate={{ width: collapsed ? 72 : 256 }}
-        transition={
-          reducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 320, damping: 32 }
-        }
-        className="slotix-sidebar slotix-sidebar-glass sticky top-0 z-40 hidden h-screen shrink-0 flex-col overflow-hidden border-r border-white/[0.07] lg:flex"
+      <aside
+        className={`slotix-sidebar slotix-sidebar-glass slotix-sidebar-anim ${
+          sidebarToggling ? 'slotix-sidebar-toggling' : ''
+        } sticky top-0 z-40 hidden h-screen shrink-0 flex-col overflow-hidden border-r border-white/[0.07] lg:flex ${
+          collapsed ? 'w-[72px]' : 'w-[256px]'
+        }`}
       >
         {/* Brand slot — same 56px height as the header hairline */}
-        <div
-          className={`flex h-14 shrink-0 items-center border-b border-white/[0.07] ${
-            collapsed ? 'justify-center gap-1 px-1.5' : 'justify-between gap-2 px-3'
-          }`}
-        >
+        <div className="flex h-14 shrink-0 items-center gap-1 overflow-hidden border-b border-white/[0.07] px-1.5">
           <button
             type="button"
-            onClick={() => handleNavClick(homeNav)}
-            className="flex min-w-0 items-center gap-2.5 rounded-lg cursor-pointer"
-            aria-label="Slotix Ecosystem home"
+            onClick={handleBrandClick}
+            onDoubleClick={handleBrandDoubleClick}
+            title="Click to go home · Double-click to toggle Demo Mode"
+            className="flex min-w-0 flex-1 items-center overflow-hidden rounded-lg cursor-pointer"
+            aria-label="Slotix Ecosystem home. Double-click to toggle Demo Mode."
           >
-            <SlotixLogo className={`shrink-0 ${collapsed ? 'h-6 w-6' : 'h-7 w-7'}`} />
-            {!collapsed && (
-              <motion.span
-                initial={{ opacity: 0, x: -4 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                className="whitespace-nowrap text-[15px] font-semibold tracking-[-0.01em] text-[#f8fafc]"
-              >
-                Slotix <span className="text-[#e07a5f]">Ecosystem</span>
-              </motion.span>
-            )}
+            <span data-slotix-brand-target="sidebar" className="inline-flex shrink-0">
+              <SlotixLogo
+                className={`shrink-0 h-7 w-7 ${
+                  brandSlotHidden ? 'opacity-0' : ''
+                }`}
+              />
+            </span>
+            <motion.span
+              initial={false}
+              animate={{ opacity: collapsed ? 0 : 1, x: collapsed ? -4 : 0 }}
+              transition={labelTransition}
+              aria-hidden={collapsed ? true : undefined}
+              className="ml-2.5 block min-w-0 flex-1 overflow-hidden whitespace-nowrap text-[15px] font-semibold tracking-[-0.01em] text-[#f8fafc]"
+            >
+              Slotix <span className="text-[#e07a5f]">Ecosystem</span>
+            </motion.span>
           </button>
+
+          {demoMode && !collapsed && (
+            <span
+              title="Demo Mode is on: sample data is shown"
+              className="shrink-0 rounded border border-[#e07a5f]/40 bg-[#e07a5f]/10 px-1 py-0.5 text-[8px] font-semibold uppercase tracking-wider text-[#f28c6b]"
+            >
+              Demo
+            </span>
+          )}
 
           <motion.button
             type="button"
-            onClick={() => setCollapsed((prev) => !prev)}
+            data-sound="toggle"
+            onClick={toggleSidebar}
             whileTap={{ scale: 0.94 }}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-expanded={!collapsed}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             className="grid h-7 w-7 shrink-0 place-items-center rounded-md border border-white/[0.07] text-[#94a3b8] hover:bg-[#1a1e28] hover:text-[#f8fafc] slotix-transition cursor-pointer"
           >
             <motion.span
               animate={{ rotate: collapsed ? 180 : 0 }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              transition={reducedMotion ? { duration: 0 } : { duration: 0.22, ease: sidebarEase }}
               className="grid place-items-center"
               aria-hidden="true"
             >
@@ -741,7 +892,7 @@ export function AppShell({
         {renderNavigation(collapsed, 'desktop')}
 
         {renderAccountDock(collapsed)}
-      </motion.aside>
+      </aside>
 
       {/* Conditional slide-over drawer for tablet and mobile (<1024px) */}
       <AnimatePresence>
@@ -824,6 +975,7 @@ export function AppShell({
           assignedLocations={assignedLocations}
           authLoading={authLoading}
           scrolled={scrolled}
+          brandLogoHidden={brandSlotHidden}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onOpenPalette={() => setPaletteOpen(true)}
           onOpenAuthModal={onOpenAuthModal}
@@ -859,19 +1011,29 @@ export function AppShell({
               onClick={() => handleNavClick(item.id)}
               aria-current={active ? 'page' : undefined}
               className={`relative flex-1 flex flex-col items-center justify-center gap-0.5 h-12 rounded-xl text-[10px] font-medium slotix-transition cursor-pointer ${
-                active ? 'text-[#e07a5f]' : 'text-[#94a3b8]'
+                active ? 'text-[#f8fafc]' : 'text-[#94a3b8]'
               }`}
             >
               {active && (
-                <motion.span
-                  layoutId="slotix-mobile-active"
-                  transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                  className="absolute top-0.5 w-7 h-0.5 rounded-full bg-[#e07a5f] shadow-[0_0_10px_rgba(224,122,95,0.65)]"
-                  aria-hidden="true"
-                />
+                <>
+                  <motion.span
+                    layout
+                    layoutId="slotix-mobile-active-trail"
+                    transition={trailSpring}
+                    className="pointer-events-none absolute inset-0 rounded-xl bg-[#e07a5f]/20 blur-[5px]"
+                    aria-hidden="true"
+                  />
+                  <motion.span
+                    layout
+                    layoutId="slotix-mobile-active"
+                    transition={activeSpring}
+                    className="slotix-nav-active slotix-nav-pill pointer-events-none absolute inset-0 rounded-xl border"
+                    aria-hidden="true"
+                  />
+                </>
               )}
-              <Icon className="w-4 h-4 shrink-0" />
-              <span className="truncate max-w-[68px]">{item.shortLabel}</span>
+              <Icon className={`relative z-10 w-4 h-4 shrink-0 ${active ? 'text-[#f28c6b]' : ''}`} />
+              <span className="relative z-10 truncate max-w-[68px]">{item.shortLabel}</span>
             </button>
           );
         })}

@@ -173,7 +173,7 @@ export function SettingsProfile({ profile, onProfileUpdated }: SettingsProfilePr
                 <motion.span
                   layout
                   layoutId="superadmin-settings-pill"
-                  transition={{ type: 'spring', stiffness: 420, damping: 34, mass: 0.8 }}
+                  transition={{ type: 'spring', stiffness: 520, damping: 30, mass: 0.65 }}
                   className="slotix-subtab-pill"
                   aria-hidden="true"
                 />

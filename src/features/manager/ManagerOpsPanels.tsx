@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Banknote,
@@ -14,6 +14,8 @@ import { apiRequest } from '../../services/api';
 import { useToast } from '../../components/Toast';
 import { SectionHeader, SurfaceCard, StatTile, MiniStat, ActionButton } from '../../components/ui/SlotixUI';
 import { LiveOperationsClock } from '../dashboards/LiveOperationsClock';
+import { useDemoSimulation } from '../../context/DemoSimulationContext';
+import { DEMO_MANAGER_FEEDBACK, DEMO_MANAGER_TICKETS } from '../../lib/demoData';
 import { formatDateTime } from '../../utils/format';
 
 export interface ManagerLocationOption {
@@ -141,7 +143,7 @@ export function ManagerTimePanel(_props: { locations: ManagerLocationOption[] })
   // Live summary derived from the ticking clock. The per-row time column,
   // the summary tiles, and the past-time count all reflect the current live
   // time rather than staying frozen at the server snapshot.
-  const liveSummary = (() => {
+  const liveSummary = useMemo(() => {
     let count = 0;
     let totalSec = 0;
     let worstSec = 0;
@@ -155,15 +157,19 @@ export function ManagerTimePanel(_props: { locations: ManagerLocationOption[] })
       }
     }
     return { count, totalSec, worstSec };
-  })();
+  }, [rows, now]);
 
   // Single shared one-second interval for the clock and every derived figure.
   // It is cleared on unmount, and re-syncs immediately when the tab becomes
   // visible again so a backgrounded tab never shows a stale clock.
   useEffect(() => {
-    liveRef.current = window.setInterval(() => setNow(Date.now()), 1000);
+    liveRef.current = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      // Ticking clock updates are low priority so tab clicks stay responsive.
+      startTransition(() => setNow(Date.now()));
+    }, 1000);
     const onVisible = () => {
-      if (document.visibilityState === 'visible') setNow(Date.now());
+      if (document.visibilityState === 'visible') startTransition(() => setNow(Date.now()));
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
@@ -175,7 +181,12 @@ export function ManagerTimePanel(_props: { locations: ManagerLocationOption[] })
     };
   }, []);
 
+  const loadBusyRef = useRef(false);
+  const loadTokenRef = useRef(0);
   const load = useCallback(async (silent = false) => {
+    if (silent && loadBusyRef.current) return;
+    const token = ++loadTokenRef.current;
+    loadBusyRef.current = true;
     if (!silent) setLoading(true);
     try {
       const [res, board, anpr] = await Promise.all([
@@ -191,19 +202,30 @@ export function ManagerTimePanel(_props: { locations: ManagerLocationOption[] })
           () => ({ events: [] })
         ),
       ]);
-      setRows(res.overstays);
-      setArrivals(board.arrivals ?? []);
-      setSessions(board.sessions ?? []);
-      setAnprEvents(anpr.events ?? []);
-      setContext({
-        activeSessions: res.summary?.activeSessions ?? res.overstays.length,
-        facilityCount: res.summary?.facilityCount ?? 0,
-        graceMinutes: res.graceMinutes ?? 15,
-      });
+      if (token !== loadTokenRef.current) return;
+      const apply = () => {
+        setRows(res.overstays);
+        setArrivals(board.arrivals ?? []);
+        setSessions(board.sessions ?? []);
+        setAnprEvents(anpr.events ?? []);
+        setContext({
+          activeSessions: res.summary?.activeSessions ?? res.overstays.length,
+          facilityCount: res.summary?.facilityCount ?? 0,
+          graceMinutes: res.graceMinutes ?? 15,
+        });
+      };
+      // Silent 5-second refreshes never block the main thread or a tab switch.
+      if (silent) startTransition(apply);
+      else apply();
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Unable to load time data.', 'error');
+      if (!silent) {
+        notify(error instanceof Error ? error.message : 'Unable to load time data.', 'error');
+      }
     } finally {
-      setLoading(false);
+      if (token === loadTokenRef.current) {
+        loadBusyRef.current = false;
+        if (!silent) setLoading(false);
+      }
     }
   }, [notify]);
 
@@ -249,12 +271,14 @@ export function ManagerTimePanel(_props: { locations: ManagerLocationOption[] })
           : `${Math.floor(liveSummary.totalSec / 60)} min`
       : '0 min';
 
-  const locations = Array.from(
-    new Map(rows.map((row) => [row.locationId, row.locationName])).entries()
+  const locations = useMemo(
+    () => Array.from(new Map(rows.map((row) => [row.locationId, row.locationName])).entries()),
+    [rows]
   );
-  const visible = locationFilter
-    ? rows.filter((row) => String(row.locationId) === locationFilter)
-    : rows;
+  const visible = useMemo(
+    () => (locationFilter ? rows.filter((row) => String(row.locationId) === locationFilter) : rows),
+    [rows, locationFilter]
+  );
 
   return (
     <div className="space-y-4">
@@ -266,6 +290,14 @@ export function ManagerTimePanel(_props: { locations: ManagerLocationOption[] })
           </ActionButton>
         }
       />
+
+      {loading && rows.length === 0 && arrivals.length === 0 && sessions.length === 0 && (
+        <div
+          className="slotix-skeleton h-28 w-full rounded-xl"
+          role="status"
+          aria-label="Loading time monitoring"
+        />
+      )}
 
       <div className="grid gap-3 lg:grid-cols-3">
         <div className="lg:col-span-2">
@@ -294,9 +326,10 @@ export function ManagerTimePanel(_props: { locations: ManagerLocationOption[] })
           label="Time alert rate"
           value={
             context.activeSessions > 0
-              ? `${Math.round((liveSummary.count / context.activeSessions) * 100)}%`
-              : '0%'
+              ? Math.round((liveSummary.count / context.activeSessions) * 100)
+              : 0
           }
+          formatValue={(n) => `${Math.round(n)}%`}
           tone={liveSummary.count > 0 ? 'rose' : 'emerald'}
           hint="of active sessions"
         />
@@ -309,7 +342,8 @@ export function ManagerTimePanel(_props: { locations: ManagerLocationOption[] })
         <MiniStat label="Facilities" value={context.facilityCount} hint="assigned to you" />
         <MiniStat
           label="Grace window"
-          value={`${context.graceMinutes} min`}
+          value={context.graceMinutes}
+          formatValue={(n) => `${Math.round(n)} min`}
           hint="configured tolerance"
         />
       </div>
@@ -657,8 +691,11 @@ const PRIORITY_STYLES: Record<string, string> = {
 
 export function ManagerFeedbackPanel(_props: { locations: ManagerLocationOption[] }) {
   const { notify } = useToast();
-  const [tickets, setTickets] = useState<TicketRow[]>([]);
-  const [feedback, setFeedback] = useState<FeedbackRow[]>([]);
+  const { demoMode } = useDemoSimulation();
+  const [realTickets, setTickets] = useState<TicketRow[]>([]);
+  const [realFeedback, setFeedback] = useState<FeedbackRow[]>([]);
+  const tickets = demoMode ? DEMO_MANAGER_TICKETS : realTickets;
+  const feedback = demoMode ? DEMO_MANAGER_FEEDBACK : realFeedback;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -688,8 +725,12 @@ export function ManagerFeedbackPanel(_props: { locations: ManagerLocationOption[
   }, [notify]);
 
   useEffect(() => {
+    if (demoMode) {
+      setLoading(false);
+      return;
+    }
     void load();
-  }, [load]);
+  }, [load, demoMode]);
 
   const updateTicket = async (ticketId: number, status: string) => {
     setBusy(`ticket-${ticketId}`);
@@ -757,18 +798,22 @@ export function ManagerFeedbackPanel(_props: { locations: ManagerLocationOption[
   const visibleTickets =
     statusFilter === 'all' ? tickets : tickets.filter((ticket) => ticket.status === statusFilter);
   const openCount = tickets.filter((ticket) => ticket.status !== 'resolved' && ticket.status !== 'closed').length;
-  const unifiedItems = [
-    ...visibleTickets.map((ticket) => ({
-      kind: 'report' as const,
-      createdAt: ticket.createdAt,
-      ticket,
-    })),
-    ...feedback.map((row) => ({
-      kind: 'feedback' as const,
-      createdAt: row.createdAt,
-      feedback: row,
-    })),
-  ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  const unifiedItems = useMemo(
+    () =>
+      [
+        ...visibleTickets.map((ticket) => ({
+          kind: 'report' as const,
+          createdAt: ticket.createdAt,
+          ticket,
+        })),
+        ...feedback.map((row) => ({
+          kind: 'feedback' as const,
+          createdAt: row.createdAt,
+          feedback: row,
+        })),
+      ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
+    [visibleTickets, feedback]
+  );
 
   return (
     <div className="space-y-5">
@@ -792,6 +837,14 @@ export function ManagerFeedbackPanel(_props: { locations: ManagerLocationOption[
           }
         />
       </div>
+
+      {loading && !demoMode && tickets.length === 0 && feedback.length === 0 && (
+        <div
+          className="slotix-skeleton h-24 w-full rounded-xl"
+          role="status"
+          aria-label="Loading reports and feedback"
+        />
+      )}
 
       {error && (
         <SurfaceCard className="slotix-panel p-4 border-rose-500/40 space-y-2">

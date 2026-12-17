@@ -30,6 +30,7 @@ import {
 } from 'recharts';
 import {
   ActionButton,
+  AnimatedNumber,
   ChartTooltip,
   EmptyState,
   EqualizerBars,
@@ -335,7 +336,8 @@ export function AdminDashboardPanels({
           />
           <MiniStat
             label="Utilisation"
-            value={`${utilizationPercent}%`}
+            value={utilizationPercent}
+            formatValue={(n) => `${Math.round(n)}%`}
             tone="emerald"
             hint={`${kpis.availableSlots} free slots`}
             icon={Activity}
@@ -454,9 +456,9 @@ export function AdminDashboardPanels({
 
         <PanelCard title="Payment mix" subtitle="All recorded transactions" icon={Wallet}>
           <div className="grid grid-cols-2 gap-2">
-            <MiniStat label="In cash" value={formatCurrency(finance.cashCents ?? 0)} tone="emerald" />
-            <MiniStat label="Online" value={formatCurrency(finance.onlineCents ?? 0)} tone="accent" />
-            <MiniStat label="Pending" value={formatCurrency(finance.pendingCents)} tone={finance.pendingCents > 0 ? 'amber' : 'default'} />
+            <MiniStat label="In cash" value={finance.cashCents ?? 0} formatValue={(n) => formatCurrency(Math.round(n))} tone="emerald" />
+            <MiniStat label="Online" value={finance.onlineCents ?? 0} formatValue={(n) => formatCurrency(Math.round(n))} tone="accent" />
+            <MiniStat label="Pending" value={finance.pendingCents} formatValue={(n) => formatCurrency(Math.round(n))} tone={finance.pendingCents > 0 ? 'amber' : 'default'} />
             <MiniStat label="Transactions" value={finance.totalTransactions} hint="lifetime" />
           </div>
         </PanelCard>
@@ -474,8 +476,8 @@ export function AdminDashboardPanels({
           }
         >
           <div className="mb-3 grid grid-cols-3 gap-2">
-            <MiniStat label="Gross verified" value={formatCurrency(finance.verifiedGrossCents)} tone="emerald" />
-            <MiniStat label="Refunded" value={formatCurrency(finance.refundedCents)} tone="amber" />
+            <MiniStat label="Gross verified" value={finance.verifiedGrossCents} formatValue={(n) => formatCurrency(Math.round(n))} tone="emerald" />
+            <MiniStat label="Refunded" value={finance.refundedCents} formatValue={(n) => formatCurrency(Math.round(n))} tone="amber" />
             <MiniStat label="Transactions" value={finance.totalTransactions} hint={`${formatCurrency(finance.pendingCents)} pending`} />
           </div>
           <div className="slotix-chart-frame h-[230px] w-full">
@@ -663,7 +665,11 @@ export function AdminDashboardPanels({
           </div>
           <div className="mt-3 flex items-center gap-3 rounded-xl border border-[#262932] bg-[#1a1e28]/70 p-3">
             <div className="font-mono text-2xl font-bold text-amber-300 tabular-nums">
-              {averageRating !== null ? averageRating.toFixed(1) : '—'}
+              {averageRating !== null ? (
+                <AnimatedNumber value={averageRating} format={(n) => n.toFixed(1)} />
+              ) : (
+                '—'
+              )}
             </div>
             <div>
               <div className="flex items-center gap-0.5 text-amber-300">

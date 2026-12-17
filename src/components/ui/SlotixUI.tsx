@@ -1,5 +1,4 @@
 import React from 'react';
-import NumberFlow from '@number-flow/react';
 
 type IconComponent = React.ComponentType<{ className?: string }>;
 
@@ -122,7 +121,7 @@ export function StatTile({ label, value, sublabel, accent = 'default' }: StatTil
     <SurfaceCard className="slotix-panel slotix-lift p-4">
       <div className="text-xs text-[#94a3b8]">{label}</div>
       <div className={`font-mono text-2xl font-bold mt-1.5 tabular-nums ${valueColor}`}>
-        {value}
+        {typeof value === 'number' ? <AnimatedNumber value={value} /> : value}
       </div>
       {sublabel && <div className="text-[11px] text-[#94a3b8] mt-1 tabular-nums">{sublabel}</div>}
     </SurfaceCard>
@@ -198,13 +197,14 @@ const ACCENT_HEX: Record<MetricAccent, string> = {
 };
 
 /**
- * Counts a number up when it mounts or changes. Honours reduced-motion by
- * jumping straight to the target value.
+ * Counts a number up from 0 when it mounts, or from the previous value when it
+ * changes. The target width is reserved so digits never push the layout.
+ * Honours reduced-motion by jumping straight to the target value.
  */
 export function AnimatedNumber({
   value,
   format = (n) => Math.round(n).toLocaleString('en-IN'),
-  duration = 850,
+  duration = 500,
   className = '',
 }: {
   value: number;
@@ -213,11 +213,13 @@ export function AnimatedNumber({
   className?: string;
 }) {
   const target = Number.isFinite(value) ? value : 0;
-  const [display, setDisplay] = React.useState(target);
-  const displayRef = React.useRef(target);
+  const [display, setDisplay] = React.useState(0);
+  const displayRef = React.useRef(0);
+  const mountedRef = React.useRef(false);
 
   React.useEffect(() => {
-    const from = displayRef.current;
+    const from = mountedRef.current ? displayRef.current : 0;
+    mountedRef.current = true;
     const reduce =
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
@@ -232,7 +234,7 @@ export function AnimatedNumber({
     let frame = 0;
     const startedAt = performance.now();
     const step = (now: number) => {
-      const progress = Math.min(1, (now - startedAt) / duration);
+      const progress = Math.min(1, (now - startedAt) / Math.max(1, duration));
       const eased = 1 - Math.pow(1 - progress, 3);
       const next = from + (target - from) * eased;
       displayRef.current = next;
@@ -248,7 +250,18 @@ export function AnimatedNumber({
     return () => cancelAnimationFrame(frame);
   }, [target, duration]);
 
-  return <span className={className}>{format(display)}</span>;
+  const finalText = format(target);
+  return (
+    <span
+      className={`inline-grid align-baseline tabular-nums ${className}`}
+      style={{ gridTemplateColumns: '1fr' }}
+    >
+      <span className="invisible col-start-1 row-start-1">{finalText}</span>
+      <span className="col-start-1 row-start-1" aria-hidden="true">
+        {format(display)}
+      </span>
+    </span>
+  );
 }
 
 /* --------------------------------------------------------------------------
@@ -527,8 +540,8 @@ interface MetricCardProps {
   value?: React.ReactNode;
   numericValue?: number;
   formatValue?: (n: number) => string;
-  /** When set, the value rolls with NumberFlow using this Intl format. */
-  numberFormat?: React.ComponentProps<typeof NumberFlow>['format'];
+  /** When set, the value counts up with this Intl number format. */
+  numberFormat?: Intl.NumberFormatOptions;
   sublabel?: React.ReactNode;
   footer?: React.ReactNode;
   accent?: MetricAccent;
@@ -561,6 +574,14 @@ export function MetricCard({
   visual,
 }: MetricCardProps) {
   const accentHex = ACCENT_HEX[accent];
+  const formatKey = numberFormat ? JSON.stringify(numberFormat) : '';
+  const numberFormatter = React.useMemo(() => {
+    if (!numberFormat) return undefined;
+    const formatter = new Intl.NumberFormat('en-IN', numberFormat);
+    return (n: number) => formatter.format(n);
+    // The serialized format key keeps identity stable across inline literals.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formatKey]);
   return (
     <SurfaceCard
       className={`slotix-kpi slotix-lift p-4 sm:p-[1.1rem] ${className}`}
@@ -584,11 +605,10 @@ export function MetricCard({
       <div className="relative z-10 mt-2.5 flex items-end justify-between gap-3">
         <div className="font-mono text-[26px] leading-none font-bold text-[#f8fafc] slotix-stat-value">
           {numericValue !== undefined ? (
-            numberFormat ? (
-              <NumberFlow value={numericValue} locales="en-IN" format={numberFormat} />
-            ) : (
-              <AnimatedNumber value={numericValue} format={formatValue} />
-            )
+            <AnimatedNumber
+              value={numericValue}
+              format={formatValue ?? numberFormatter}
+            />
           ) : (
             value
           )}
@@ -839,6 +859,8 @@ export function MiniStat({
   icon: Icon,
   progress,
   visual,
+  formatValue,
+  duration,
 }: {
   label: string;
   value: React.ReactNode;
@@ -847,6 +869,8 @@ export function MiniStat({
   icon?: IconComponent;
   progress?: number;
   visual?: React.ReactNode;
+  formatValue?: (n: number) => string;
+  duration?: number;
 }) {
   const toneClass = {
     default: 'text-[#f8fafc]',
@@ -868,7 +892,11 @@ export function MiniStat({
         )}
       </div>
       <div className={`relative z-10 mt-1 font-mono text-base font-bold tabular-nums ${toneClass}`}>
-        {value}
+        {typeof value === 'number' ? (
+          <AnimatedNumber value={value} format={formatValue} duration={duration} />
+        ) : (
+          value
+        )}
       </div>
       {hint && (
         <div className="relative z-10 mt-0.5 text-[10px] text-[#64748b] tabular-nums">{hint}</div>

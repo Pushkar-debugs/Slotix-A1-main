@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { LifeBuoy, RefreshCw, Send, X } from 'lucide-react';
 import { apiRequest } from '../../services/api';
+import { useDemoSimulation } from '../../context/DemoSimulationContext';
+import { DEMO_SA_CASES } from '../../lib/demoData';
 import { SaCase } from './types';
 import {
   CardHeader,
@@ -36,7 +38,9 @@ interface DisputesCenterProps {
 }
 
 export function DisputesCenter({ locationFilter }: DisputesCenterProps) {
-  const [cases, setCases] = useState<SaCase[]>([]);
+  const { demoMode } = useDemoSimulation();
+  const [realCases, setCases] = useState<SaCase[]>([]);
+  const cases = demoMode ? DEMO_SA_CASES : realCases;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<StatusFilter>('all');
@@ -138,7 +142,7 @@ export function DisputesCenter({ locationFilter }: DisputesCenterProps) {
           subtitle="Open a case to read the driver report and post resolution notes"
           right={<Pill tone="slate">{rows.length} cases</Pill>}
         />
-        {loading ? (
+        {loading && !demoMode ? (
           <LoadingBlock />
         ) : rows.length === 0 ? (
           <EmptyBlock icon={LifeBuoy} title="No cases in this view" hint="New driver reports appear here." />
