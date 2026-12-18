@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { LifeBuoy, RefreshCw, Send, X } from 'lucide-react';
+import { Check, LifeBuoy, RefreshCw, Send, X } from 'lucide-react';
+import { MorphActionButton } from '../../components/MorphActionButton';
 import { apiRequest } from '../../services/api';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { DEMO_SA_CASES } from '../../lib/demoData';
@@ -12,10 +13,8 @@ import {
   LoadingBlock,
   Pill,
   card,
-  ghostBtn,
   inputClass,
   microLabel,
-  primaryBtn,
   when,
 } from './SuperAdminUI';
 
@@ -97,9 +96,15 @@ export function DisputesCenter({ locationFilter }: DisputesCenterProps) {
             Driver problems, help requests and booking disputes handled at platform level
           </p>
         </div>
-        <button type="button" className={ghostBtn} onClick={() => void load()}>
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-        </button>
+        <MorphActionButton
+          type="button"
+          variant="secondary"
+          size="sm"
+          label="Refresh"
+          actionIcon={Check}
+          loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
+          onAction={() => load()}
+        />
       </div>
 
       {error && (
@@ -218,6 +223,7 @@ function ResolutionDrawer({
       onUpdated({ ...item, status, resolution_notes: notes });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update the case.');
+      throw err;
     } finally {
       setBusy(false);
     }
@@ -289,9 +295,20 @@ function ResolutionDrawer({
 
         <div className="flex items-center justify-between gap-2 border-t border-white/[0.07] p-4">
           <span className={microLabel}>Audit logged</span>
-          <button type="button" className={primaryBtn} disabled={busy} onClick={() => void save()}>
-            <Send className="h-3.5 w-3.5" /> {busy ? 'Saving…' : 'Post resolution'}
-          </button>
+          <MorphActionButton
+            type="button"
+            variant="primary"
+            size="sm"
+            label="Post resolution"
+            actionIcon={Send}
+            loading={busy}
+            holdMs={1200}
+            onClick={(event) => {
+              event.preventDefault();
+              void save().catch(() => undefined);
+            }}
+            className="rounded-lg px-4 py-2"
+          />
         </div>
       </div>
     </div>

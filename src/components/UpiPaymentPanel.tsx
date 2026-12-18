@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Check, Copy, Loader2, QrCode, Smartphone } from 'lucide-react';
+import { Check, Loader2, QrCode, Smartphone } from 'lucide-react';
+import { MorphActionButton } from './MorphActionButton';
 import { SlideToPay } from './SlideToPay';
 import { apiRequest } from '../services/api';
 import { useToast } from './Toast';
@@ -206,14 +207,17 @@ export function UpiPaymentPanel({
                   <code className="flex-1 min-w-0 truncate rounded-md bg-[#090a0d] border border-white/[0.08] px-2.5 py-2 font-mono text-[12px] text-[#f28c6b]">
                     {merchantUpiId}
                   </code>
-                  <button
+                  <MorphActionButton
                     type="button"
+                    variant="secondary"
+                    size="sm"
+                    label="Copy UPI ID"
+                    actionIcon={Check}
+                    success={copied}
+                    holdMs={1200}
                     onClick={() => void handleCopy()}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-[#e07a5f]/40 bg-[#e07a5f]/10 hover:bg-[#e07a5f]/20 px-2.5 py-2 font-semibold text-[#f28c6b] cursor-pointer shrink-0"
-                  >
-                    {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copied ? 'Copied' : 'Copy UPI ID'}
-                  </button>
+                    className="min-h-0 shrink-0 rounded-md border-[#e07a5f]/40 bg-[#e07a5f]/10 px-2.5 py-2 font-semibold text-[#f28c6b] hover:bg-[#e07a5f]/20"
+                  />
                 </div>
                 <p className="text-[11px] text-[#94a3b8] leading-relaxed">
                   Scan the QR with any UPI app to pay{' '}

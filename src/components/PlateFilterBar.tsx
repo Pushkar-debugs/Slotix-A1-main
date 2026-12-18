@@ -9,6 +9,8 @@ interface PlateFilterBarProps {
   onChange: (next: PlateQueryState) => void;
   resultCount?: number;
   totalCount?: number;
+  /** Extra actions shown beside the result count (for example Excel export). */
+  actions?: React.ReactNode;
   className?: string;
 }
 
@@ -28,6 +30,7 @@ export function PlateFilterBar({
   onChange,
   resultCount,
   totalCount,
+  actions,
   className = '',
 }: PlateFilterBarProps) {
   const [focused, setFocused] = React.useState(false);
@@ -148,22 +151,25 @@ export function PlateFilterBar({
             className="h-8 rounded-lg border border-[#2e323c] bg-[#090a0d] px-2 text-[10.5px] text-[#f8fafc] focus:border-[#e07a5f] focus:outline-none"
           />
         </label>
-        {typeof resultCount === 'number' && (
-          <span className="ml-auto font-mono text-[10px] text-[#64748b]">
-            {resultCount}
-            {typeof totalCount === 'number' && totalCount !== resultCount ? ` / ${totalCount}` : ''}{' '}
-            detections
-          </span>
-        )}
-        {hasFilters && (
-          <button
-            type="button"
-            onClick={() => onChange({ q: '', range: 'all', from: '', to: '' })}
-            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#2e323c] bg-[#090a0d] px-2 text-[10px] font-semibold text-[#cbd5e1] hover:border-[#e07a5f] cursor-pointer"
-          >
-            <X className="h-3 w-3" /> Clear
-          </button>
-        )}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {actions}
+          {typeof resultCount === 'number' && (
+            <span className="font-mono text-[10px] text-[#64748b]">
+              {resultCount}
+              {typeof totalCount === 'number' && totalCount !== resultCount ? ` / ${totalCount}` : ''}{' '}
+              detections
+            </span>
+          )}
+          {hasFilters && (
+            <button
+              type="button"
+              onClick={() => onChange({ q: '', range: 'all', from: '', to: '' })}
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#2e323c] bg-[#090a0d] px-2 text-[10px] font-semibold text-[#cbd5e1] hover:border-[#e07a5f] cursor-pointer"
+            >
+              <X className="h-3 w-3" /> Clear
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -11,7 +11,7 @@ import { hasValidStateCode, validateIndianPlate } from '../anpr/plate.ts';
 
 export const cctvEventsRouter = Router();
 
-cctvEventsRouter.use(requireAuth, requireRole('parking_manager', 'admin'));
+cctvEventsRouter.use(requireAuth, requireRole('parking_manager', 'admin', 'super_admin'));
 
 const EVIDENCE_DIR = resolve(process.cwd(), 'uploads', 'anpr');
 
@@ -27,13 +27,14 @@ function parseId(raw: string): number | null {
 /** GET /api/cctv-events — paginated ANPR activity feed scoped to the manager's assigned facilities. */
 cctvEventsRouter.get('/', async (req: AuthRequest, res) => {
   try {
+    const globalScope = req.effectiveRole === 'super_admin' || req.profile?.role === 'super_admin';
     const locationIds = managerLocationIds(req);
-    if (locationIds.length === 0) {
+    if (!globalScope && locationIds.length === 0) {
       return res.json({ events: [], hasMore: false, total: 0 });
     }
 
     const requestedLocation = req.query.locationId ? parseId(String(req.query.locationId)) : null;
-    if (requestedLocation && !locationIds.includes(requestedLocation)) {
+    if (!globalScope && requestedLocation && !locationIds.includes(requestedLocation)) {
       return res.status(403).json({ error: 'Access denied for unassigned parking facility.' });
     }
     const cameraFilter = req.query.cameraId ? parseId(String(req.query.cameraId)) : null;
@@ -48,7 +49,7 @@ cctvEventsRouter.get('/', async (req: AuthRequest, res) => {
     const since = sinceRaw ? new Date(String(sinceRaw)) : null;
     const until = untilRaw ? new Date(String(untilRaw)) : null;
 
-    const filters = [inArray(cctvEvents.locationId, locationIds)];
+    const filters = globalScope ? [] : [inArray(cctvEvents.locationId, locationIds)];
     if (requestedLocation) filters.push(eq(cctvEvents.locationId, requestedLocation));
     if (cameraFilter) {
       const cameraMatch = or(
@@ -81,7 +82,7 @@ cctvEventsRouter.get('/', async (req: AuthRequest, res) => {
       filters.push(sql`coalesce(${cctvEvents.detectedAt}, ${cctvEvents.eventTimestamp}) <= ${until}`);
     }
 
-    const where = and(...filters);
+    const where = filters.length > 0 ? and(...filters) : undefined;
 
     const rows = await db
       .select({
@@ -105,6 +106,8 @@ cctvEventsRouter.get('/', async (req: AuthRequest, res) => {
         sessionId: cctvEvents.sessionId,
         bayRef: cctvEvents.bayRef,
         sessionEntryTime: parkingSessions.entryTime,
+        sessionExitTime: parkingSessions.exitTime,
+        vehicleType: parkingSlots.vehicleType,
         sessionSlotCode: parkingSlots.slotCode,
         createdAt: cctvEvents.createdAt,
         locationName: parkingLocations.name,
@@ -138,7 +141,7 @@ cctvEventsRouter.get('/', async (req: AuthRequest, res) => {
     const windowStartMs = since && !Number.isNaN(since.getTime()) ? since.getTime() : null;
     res.json({
       events: events.map((event) => {
-        const { sessionEntryTime, sessionSlotCode, numericCameraId, ...rest } = event;
+        const { sessionEntryTime, sessionExitTime, vehicleType, sessionSlotCode, numericCameraId, ...rest } = event;
         const detectedDate = event.detectedAt ?? event.eventTimestamp;
         const detectedMs = new Date(detectedDate).getTime();
         const eventMs = new Date(event.eventTimestamp).getTime();
@@ -160,6 +163,11 @@ cctvEventsRouter.get('/', async (req: AuthRequest, res) => {
           detectedAt: new Date(detectedDate).toISOString(),
           capturedAt: new Date(detectedDate).toISOString(),
           bayRef: event.bayRef || sessionSlotCode || '',
+          vehicleType: vehicleType || 'car',
+          sessionExitTime:
+            sessionExitTime && Number.isFinite(new Date(sessionExitTime).getTime())
+              ? new Date(sessionExitTime).toISOString()
+              : null,
           sessionStartedAt:
             sessionEntryTime && Number.isFinite(entryMs) ? new Date(sessionEntryTime).toISOString() : null,
           elapsedSeconds,

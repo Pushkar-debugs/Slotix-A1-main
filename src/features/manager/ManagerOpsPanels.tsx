@@ -2,6 +2,7 @@ import React, { startTransition, useCallback, useEffect, useMemo, useRef, useSta
 import {
   AlertTriangle,
   Banknote,
+  Check,
   CheckCircle2,
   LifeBuoy,
   RefreshCw,
@@ -13,6 +14,7 @@ import {
 import { apiRequest } from '../../services/api';
 import { useToast } from '../../components/Toast';
 import { SectionHeader, SurfaceCard, StatTile, MiniStat, ActionButton } from '../../components/ui/SlotixUI';
+import { MorphActionButton } from '../../components/MorphActionButton';
 import { LiveOperationsClock } from '../dashboards/LiveOperationsClock';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { DEMO_MANAGER_FEEDBACK, DEMO_MANAGER_TICKETS } from '../../lib/demoData';
@@ -286,9 +288,14 @@ export function ManagerTimePanel(_props: { locations: ManagerLocationOption[] })
       <SectionHeader
         subtitle="Active sessions whose elapsed time exceeds their permitted parking duration (15 minute grace)."
         action={
-          <ActionButton size="sm" variant="secondary" onClick={() => void load()} disabled={loading}>
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-          </ActionButton>
+          <MorphActionButton
+            size="sm"
+            variant="secondary"
+            label="Refresh"
+            actionIcon={Check}
+            loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
+            onAction={() => load()}
+          />
         }
       />
 
@@ -871,15 +878,15 @@ export function ManagerFeedbackPanel(_props: { locations: ManagerLocationOption[
         <span className="text-[11px] text-[#64748b]">
           {visibleTickets.length} report{visibleTickets.length === 1 ? '' : 's'} · {feedback.length} rating{feedback.length === 1 ? '' : 's'}
         </span>
-        <ActionButton
+        <MorphActionButton
           size="sm"
           variant="secondary"
+          label="Refresh"
+          actionIcon={Check}
+          loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
+          onAction={() => load()}
           className="ml-auto"
-          onClick={() => void load()}
-          disabled={loading}
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-        </ActionButton>
+        />
       </div>
 
       <section className="space-y-3">

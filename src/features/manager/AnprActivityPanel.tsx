@@ -5,6 +5,7 @@ import { EmptyState, PanelCard, StatusPill } from '../../components/ui/SlotixUI'
 import { formatRelativeTime } from '../../utils/format';
 import { useToast } from '../../components/Toast';
 import { PlateFilterBar } from '../../components/PlateFilterBar';
+import { VehicleLogExportButton } from '../../components/VehicleLogExportButton';
 import {
   formatElapsedDuration,
   formatExactDetectionTime,
@@ -430,6 +431,13 @@ export function AnprActivityPanel({ onOpenSection }: { onOpenSection?: () => voi
         resultCount={filtered.length}
         totalCount={events.length}
         className="mb-3"
+        actions={
+          <VehicleLogExportButton
+            search={filters.q}
+            fromIso={clientBounds.fromIso}
+            toIso={clientBounds.toIso}
+          />
+        }
       />
 
       {loading ? (

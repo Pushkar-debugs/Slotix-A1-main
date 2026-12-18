@@ -21,13 +21,15 @@ import {
   AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
-  CalendarRange,
+  Check,
   ChevronDown,
   Download,
+  FileCheck,
   Gauge,
   IndianRupee,
   MapPin,
   Printer,
+  RefreshCw,
   Search,
   Send,
   Sparkles,
@@ -50,6 +52,7 @@ import {
 } from './reportsData';
 import { useReportsData } from './useReportsData';
 import { StaggerView } from '../../components/StaggerView';
+import { MorphActionButton } from '../../components/MorphActionButton';
 
 type ReportCategory = 'all' | 'traffic' | 'revenue' | 'capacity';
 
@@ -387,24 +390,26 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
               {data.demo ? 'Demo Data' : 'Live data'}
             </span>
           )}
-          <button
+          <MorphActionButton
             type="button"
-            onClick={() => void reload()}
-            disabled={loading}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#13151b] px-2.5 text-[11px] font-medium text-[#cbd5e1] hover:border-white/[0.14] hover:bg-[#1a1e28] disabled:opacity-50 slotix-transition cursor-pointer"
-          >
-            <CalendarRange className={`h-3.5 w-3.5 ${loading ? 'animate-pulse' : ''}`} />
-            Refresh
-          </button>
-          <button
+            variant="secondary"
+            size="sm"
+            label="Refresh"
+            actionIcon={Check}
+            loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
+            onAction={() => reload()}
+            className="h-8 min-h-0 rounded-lg px-2.5 text-[11px] font-medium"
+          />
+          <MorphActionButton
             type="button"
-            onClick={handleHeaderExport}
+            variant="secondary"
+            size="sm"
+            label="Export CSV"
+            actionIcon={FileCheck}
             disabled={!data}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#13151b] px-2.5 text-[11px] font-medium text-[#cbd5e1] hover:border-white/[0.14] hover:bg-[#1a1e28] disabled:opacity-50 slotix-transition cursor-pointer"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Export CSV
-          </button>
+            onClick={handleHeaderExport}
+            className="h-8 min-h-0 rounded-lg px-2.5 text-[11px] font-medium"
+          />
           <button
             type="button"
             onClick={() => window.print()}
@@ -780,15 +785,19 @@ function ReportCard({
         </div>
         <div className="slotix-no-print flex shrink-0 items-center gap-1">
           {headerExtra}
-          <button
+          <MorphActionButton
             type="button"
-            onClick={onExport}
+            variant="ghost"
+            size="sm"
+            label="Export"
+            actionIcon={FileCheck}
             aria-label={`Export ${title} as CSV`}
             title="Export CSV"
-            className="grid h-6 w-6 place-items-center rounded-md border border-white/[0.07] text-[#64748b] hover:border-white/[0.14] hover:bg-[#1a1e28] hover:text-[#e07a5f] slotix-transition cursor-pointer"
+            onClick={onExport}
+            className="h-6 min-h-0 w-6 rounded-md border border-white/[0.07] p-0 text-[#64748b] hover:border-white/[0.14] hover:bg-[#1a1e28] hover:text-[#e07a5f]"
           >
-            <Download className="h-3 w-3" />
-          </button>
+            <Download className="h-3 w-3" aria-hidden="true" />
+          </MorphActionButton>
         </div>
       </header>
       <div className="mt-4 min-w-0 flex-1">{children}</div>

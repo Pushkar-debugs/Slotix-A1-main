@@ -5,6 +5,7 @@ import {
   CalendarClock,
   Car,
   Cctv,
+  Check,
   CheckCircle2,
   Clock,
   CreditCard,
@@ -15,10 +16,12 @@ import {
   Plus,
   QrCode,
   RefreshCw,
+  Save,
   Star,
   Timer,
   Trash2,
   User as UserIcon,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
@@ -38,6 +41,7 @@ import { HoldToDelete } from '../../components/HoldToDelete';
 import { UserDashboardPanels, UserNotification } from '../dashboards/UserDashboardPanels';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { StaggerView } from '../../components/StaggerView';
+import { MorphActionButton } from '../../components/MorphActionButton';
 import {
   DEMO_USER_BOOKINGS,
   DEMO_USER_FEEDBACK,
@@ -93,6 +97,8 @@ export function UserWorkspace({
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [vehicleSaved, setVehicleSaved] = useState(false);
+  const [profileSaved, setProfileSaved] = useState(false);
 
   // Filters & modals
   const [bookingFilter, setBookingFilter] = useState<string>('all');
@@ -494,6 +500,7 @@ export function UserWorkspace({
 
   const handleAddVehicle = async (e: React.FormEvent) => {
     e.preventDefault();
+    setVehicleSaved(false);
     setBusyId('add-vehicle');
     try {
       await apiRequest('/api/vehicles', {
@@ -503,6 +510,7 @@ export function UserWorkspace({
       setPlateNumber('');
       setMake('');
       setModel('');
+      setVehicleSaved(true);
       notify('Vehicle registered on your account.', 'success');
       await loadAll();
     } catch (err) {
@@ -540,10 +548,12 @@ export function UserWorkspace({
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    setProfileSaved(false);
     setBusyId('profile-save');
     try {
       await apiRequest('/api/me', { method: 'PATCH', body: { fullName, phone } });
       await refreshProfile();
+      setProfileSaved(true);
       notify('Profile updated.', 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Unable to update profile.', 'error');
@@ -583,22 +593,25 @@ export function UserWorkspace({
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <button
+            <MorphActionButton
               type="button"
+              variant="primary"
+              size="sm"
+              label="Find Parking on Map"
+              actionIcon={CalendarClock}
               onClick={onOpenDiscovery}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] rounded-xl bg-[#e07a5f] hover:bg-[#f28c6b] px-3.5 py-2 text-xs font-bold text-[#090a0d] slotix-transition slotix-press cursor-pointer whitespace-nowrap"
-            >
-              Find Parking on Map
-            </button>
-            <button
+              className="rounded-xl px-3.5 py-2"
+            />
+            <MorphActionButton
               type="button"
-              onClick={() => void loadAll()}
-              disabled={loading}
-              className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl border border-[#262932] bg-[#13151b] hover:border-[#e07a5f]/50 px-3 py-2 text-xs font-medium text-[#f8fafc] slotix-transition slotix-press cursor-pointer whitespace-nowrap"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-[#e07a5f]' : ''}`} />
-              Refresh
-            </button>
+              variant="secondary"
+              size="sm"
+              label="Refresh"
+              actionIcon={Check}
+              loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
+              onAction={() => loadAll()}
+              className="rounded-xl px-3 py-2"
+            />
           </div>
         </div>
 
@@ -1115,13 +1128,15 @@ export function UserWorkspace({
                   className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-white"
                 />
               </label>
-              <button
+              <MorphActionButton
                 type="submit"
-                disabled={busyId === 'add-vehicle'}
-                className="w-full rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] py-2.5 text-xs font-bold text-[#090a0d] transition-colors cursor-pointer"
-              >
-                {busyId === 'add-vehicle' ? 'Registering...' : 'Save Vehicle'}
-              </button>
+                variant="copper"
+                label="Save Vehicle"
+                actionIcon={Car}
+                loading={busyId === 'add-vehicle'}
+                success={vehicleSaved}
+                className="w-full rounded-lg py-2.5"
+              />
             </form>
 
             <div className="lg:col-span-2 rounded-xl bg-[#13151b] border border-[#262932] divide-y divide-[#262932]/80 h-fit">
@@ -1323,13 +1338,16 @@ export function UserWorkspace({
                     className="w-full rounded-lg bg-[#0f1117] border border-white/[0.08] px-3 py-2 text-white outline-none transition-colors focus:border-[#e07a5f] focus:ring-2 focus:ring-[#e07a5f]/20"
                   />
                 </label>
-                <button
+                <MorphActionButton
                   type="submit"
-                  disabled={busyId === 'profile-save'}
-                  className="rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] px-4 py-2 text-xs font-bold text-[#090a0d] cursor-pointer transition-colors"
-                >
-                  {busyId === 'profile-save' ? 'Saving...' : 'Update Profile'}
-                </button>
+                  variant="copper"
+                  label="Update Profile"
+                  actionIcon={Save}
+                  loadingIcon={<UserCheck className="h-4 w-4 animate-pulse" aria-hidden="true" />}
+                  loading={busyId === 'profile-save'}
+                  success={profileSaved}
+                  className="rounded-lg px-4 py-2"
+                />
               </form>
             }
           />
@@ -1528,13 +1546,14 @@ export function UserWorkspace({
               >
                 Cancel
               </button>
-              <button
+              <MorphActionButton
                 type="submit"
-                disabled={busyId === `modify-${modifyBooking.id}`}
-                className="min-h-[40px] rounded-xl bg-[#e07a5f] hover:bg-[#f28c6b] px-4 py-2 text-xs font-bold text-[#090a0d] slotix-transition slotix-press cursor-pointer disabled:opacity-50"
-              >
-                Save Schedule
-              </button>
+                variant="primary"
+                label="Save Schedule"
+                actionIcon={Check}
+                loading={busyId === `modify-${modifyBooking.id}`}
+                className="min-h-[40px] rounded-xl px-4 py-2 font-bold"
+              />
             </div>
           </motion.form>
         </motion.div>

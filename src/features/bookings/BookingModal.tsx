@@ -5,6 +5,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import {
   AlertCircle,
   Calendar,
+  CalendarCheck,
   Car,
   CheckCircle2,
   Clock,
@@ -23,6 +24,7 @@ import { UpiPaymentPanel } from '../../components/UpiPaymentPanel';
 import { SlideToPay } from '../../components/SlideToPay';
 import { DriveOffConfirm } from '../../components/DriveOffConfirm';
 import { BookingRecord, ParkingLocation, Vehicle } from '../../types/slotix';
+import { MorphActionButton } from '../../components/MorphActionButton';
 import {
   openRazorpayTestCheckout,
   RazorpayOrderPublicData,
@@ -755,13 +757,14 @@ export function BookingModal({
                           onChange={(e) => setNewColor(e.target.value)}
                           className="rounded-md bg-[#13151b] border border-[#2e323c] px-3 py-2 text-white"
                         />
-                        <button
+                        <MorphActionButton
                           type="submit"
-                          disabled={savingVehicle}
-                          className="rounded-md bg-[#f28c6b] hover:bg-[#e07a5f] text-[#090a0d] font-bold px-3 py-2 cursor-pointer disabled:opacity-50"
-                        >
-                          {savingVehicle ? 'Saving...' : 'Save Vehicle'}
-                        </button>
+                          variant="copper"
+                          label="Save Vehicle"
+                          actionIcon={Car}
+                          loading={savingVehicle}
+                          className="rounded-md px-3 py-2"
+                        />
                       </div>
                     </form>
                   ) : (
@@ -846,14 +849,16 @@ export function BookingModal({
                     >
                       Cancel
                     </button>
-                    <button
+                    <MorphActionButton
                       type="button"
-                      disabled={submitting || !selectedVehicleId}
+                      variant="copper"
+                      label="Proceed to Pay"
+                      actionIcon={CalendarCheck}
+                      loading={submitting}
+                      disabled={!selectedVehicleId}
                       onClick={() => void handleCreateReservation()}
-                      className="rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] disabled:bg-[#262932] disabled:text-[#94a3b8] px-5 py-2.5 text-sm font-bold text-[#090a0d] transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      {submitting ? 'Reserving Slot...' : 'Proceed to Pay'}
-                    </button>
+                      className="rounded-lg px-5 py-2.5 text-sm whitespace-nowrap"
+                    />
                   </div>
                 </div>
               </>

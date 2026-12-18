@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AdvancedMarker, APIProvider, Map as GoogleMap, useMap } from '@vis.gl/react-google-maps';
 import {
   Building2,
+  Check,
   List,
   Mail,
   Map as MapIcon,
@@ -18,6 +19,7 @@ import { apiRequest } from '../../services/api';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { DEMO_SA_LOCATIONS } from '../../lib/demoData';
 import { HoldToDelete } from '../../components/HoldToDelete';
+import { MorphActionButton } from '../../components/MorphActionButton';
 import { SaLocation } from './types';
 import { StaggerView } from '../../components/StaggerView';
 import {
@@ -31,7 +33,6 @@ import {
   inputClass,
   inr,
   microLabel,
-  primaryBtn,
 } from './SuperAdminUI';
 
 const MAP_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() || '';
@@ -171,6 +172,7 @@ export function InfrastructureManager({ locationFilter }: InfrastructureManagerP
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<'list' | 'map'>('list');
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
 
   const [drawer, setDrawer] = useState<'create' | 'edit' | null>(null);
   const [editing, setEditing] = useState<SaLocation | null>(null);
@@ -286,6 +288,7 @@ export function InfrastructureManager({ locationFilter }: InfrastructureManagerP
       }
     }
 
+    setSaved(false);
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -348,6 +351,7 @@ export function InfrastructureManager({ locationFilter }: InfrastructureManagerP
           }
         }
       }
+      setSaved(true);
       setDrawer(null);
       await load();
     } catch (err) {
@@ -438,6 +442,7 @@ export function InfrastructureManager({ locationFilter }: InfrastructureManagerP
       setError('Hourly rate must be at least ₹1.');
       return;
     }
+    setSaved(false);
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -446,6 +451,7 @@ export function InfrastructureManager({ locationFilter }: InfrastructureManagerP
         method: 'PATCH',
         body: { name, address, totalSlots, hourlyRateCents, status: detailForm.status },
       });
+      setSaved(true);
       setNotice(`${name} was saved.`);
       await load();
     } catch (err) {
@@ -510,12 +516,24 @@ export function InfrastructureManager({ locationFilter }: InfrastructureManagerP
               <MapIcon className="h-3 w-3" /> Map
             </button>
           </div>
-          <button type="button" className={ghostBtn} onClick={() => void load()}>
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-          </button>
-          <button type="button" className={primaryBtn} onClick={openCreate}>
-            <Plus className="h-3.5 w-3.5" /> Add Location
-          </button>
+          <MorphActionButton
+            type="button"
+            variant="secondary"
+            size="sm"
+            label="Refresh"
+            actionIcon={Check}
+            loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
+            onAction={() => load()}
+          />
+          <MorphActionButton
+            type="button"
+            variant="primary"
+            size="sm"
+            label="Add Location"
+            actionIcon={Plus}
+            onClick={openCreate}
+            className="rounded-lg px-4 py-2"
+          />
         </div>
       </div>
 
@@ -922,14 +940,19 @@ export function InfrastructureManager({ locationFilter }: InfrastructureManagerP
                 <button type="button" className={ghostBtn} onClick={() => setDrawer(null)}>
                   Cancel
                 </button>
-                <button
+                <MorphActionButton
                   type="button"
-                  className={primaryBtn}
-                  disabled={busy}
-                  onClick={() => void submitForm()}
-                >
-                  {busy ? 'Saving…' : drawer === 'edit' ? 'Save changes' : 'Create location'}
-                </button>
+                  variant="primary"
+                  size="sm"
+                  label={drawer === 'edit' ? 'Save changes' : 'Create location'}
+                  actionIcon={drawer === 'edit' ? Check : Plus}
+                  loading={busy}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    void submitForm();
+                  }}
+                  className="rounded-lg px-4 py-2"
+                />
               </div>
             </div>
           </div>
@@ -1086,22 +1109,28 @@ export function InfrastructureManager({ locationFilter }: InfrastructureManagerP
 
             <div className="space-y-2 border-t border-white/[0.07] p-4">
               <div className="flex gap-2">
-                <button
+                <MorphActionButton
                   type="button"
-                  className={`${primaryBtn} flex-1`}
-                  disabled={busy}
-                  onClick={() => void saveDetails()}
-                >
-                  {busy ? 'Saving…' : 'Save changes'}
-                </button>
-                <button
+                  variant="primary"
+                  size="sm"
+                  label="Save changes"
+                  actionIcon={Check}
+                  loading={busy}
+                  success={saved}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    void saveDetails();
+                  }}
+                  className="flex-1 rounded-lg px-4 py-2"
+                />
+                <MorphActionButton
                   type="button"
-                  className={ghostBtn}
-                  disabled={busy}
+                  variant="secondary"
+                  size="sm"
+                  label="Reset"
+                  className="rounded-lg px-4 py-2"
                   onClick={() => setDetailForm(toDetailForm(detail))}
-                >
-                  Reset
-                </button>
+                />
               </div>
               <div className="flex gap-2">
                 <button

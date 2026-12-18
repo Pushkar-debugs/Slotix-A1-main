@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2, QrCode, Save } from 'lucide-react';
+import { MorphActionButton } from './MorphActionButton';
 import { apiRequest } from '../services/api';
 import { useToast } from './Toast';
 import { useAuth } from '../context/AuthContext';
@@ -56,6 +57,7 @@ export function UpiSettingsForm() {
   const [locationIds, setLocationIds] = useState<number[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const assignedIdsKey = assignedLocations.map((location) => location.locationId).join(',');
 
   useEffect(() => {
@@ -137,6 +139,7 @@ export function UpiSettingsForm() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (saving) return;
+    setSaved(false);
     const upiId = merchantUpiId.trim();
     if (!UPI_ID_PATTERN.test(upiId)) {
       notify('Enter a valid UPI ID in the format name@bank (for example hvjadhav19@okicici).', 'error');
@@ -186,6 +189,7 @@ export function UpiSettingsForm() {
       });
       const savedLocationIds = res.locationIds?.length ? res.locationIds : fallbackLocationIds;
       applyValues(res, savedLocationIds, res.locationId ?? activeFacilityId);
+      setSaved(true);
       notify('UPI settings saved.', 'success');
     } catch (err) {
       const status =
@@ -200,6 +204,7 @@ export function UpiSettingsForm() {
           fallbackLocationIds,
           activeFacilityId ?? fallbackLocationIds[0] ?? null
         );
+        setSaved(true);
         notify('UPI settings saved.', 'success');
       } else {
         notify(err instanceof Error ? err.message : 'Unable to save UPI settings.', 'error');
@@ -255,14 +260,15 @@ export function UpiSettingsForm() {
         </span>
       </label>
 
-      <button
+      <MorphActionButton
         type="submit"
-        disabled={saving}
-        className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] disabled:bg-[#262932] disabled:text-[#64748b] py-2.5 text-xs font-bold text-[#090a0d] transition-colors cursor-pointer"
-      >
-        {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-        {saving ? 'Saving…' : 'Save UPI ID'}
-      </button>
+        variant="copper"
+        label="Save UPI ID"
+        actionIcon={Save}
+        loading={saving}
+        success={saved}
+        className="w-full rounded-lg py-2.5"
+      />
     </form>
   );
 }

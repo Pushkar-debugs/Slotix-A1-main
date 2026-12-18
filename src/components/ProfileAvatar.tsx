@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Upload, X } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { Check, Image as ImageIcon, Upload, X } from 'lucide-react';
 import { UserProfile } from '../types/slotix';
 
 /** Avatar colours offered in every panel's profile editor. */
@@ -126,15 +127,28 @@ export function ProfileAvatar({
   );
 }
 
+const AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
+
 /** Shrinks the photo to a square thumbnail so it fits in local storage. */
-function toAvatarDataUrl(file: File): Promise<string> {
+function toAvatarDataUrl(
+  file: File,
+  onProgress?: (pct: number) => void
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
+    reader.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        onProgress?.(4 + Math.round((event.loaded / event.total) * 50));
+      }
+    };
     reader.onerror = () => reject(new Error('Unable to read that image.'));
     reader.onload = () => {
+      onProgress?.(60);
       const image = new Image();
       image.onerror = () => reject(new Error('Unable to read that image.'));
       image.onload = () => {
+        onProgress?.(78);
         const size = 256;
         const canvas = document.createElement('canvas');
         canvas.width = size;
@@ -148,7 +162,9 @@ function toAvatarDataUrl(file: File): Promise<string> {
         const sx = (image.width - shortest) / 2;
         const sy = (image.height - shortest) / 2;
         ctx.drawImage(image, sx, sy, shortest, shortest, 0, 0, size, size);
-        resolve(canvas.toDataURL('image/jpeg', 0.86));
+        const output = canvas.toDataURL('image/jpeg', 0.86);
+        onProgress?.(96);
+        resolve(output);
       };
       image.src = String(reader.result);
     };
@@ -165,35 +181,107 @@ export function AvatarEditor({
   className?: string;
 }) {
   const { prefs, setColor, setImage } = useProfileAvatar(profile);
+  const reducedMotion = useReducedMotion();
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<'idle' | 'uploading' | 'success'>('idle');
+  const [progress, setProgress] = useState(0);
+  const [pulse, setPulse] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const successTimer = useRef<number | null>(null);
+  const rafRef = useRef(0);
+  const busy = phase === 'uploading';
+
+  useEffect(
+    () => () => {
+      if (successTimer.current) window.clearTimeout(successTimer.current);
+      if (rafRef.current) window.cancelAnimationFrame(rafRef.current);
+    },
+    []
+  );
 
   const handleFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
     setError(null);
-    if (!file.type.startsWith('image/')) {
-      setError('Choose an image file.');
+    if (successTimer.current) {
+      window.clearTimeout(successTimer.current);
+      successTimer.current = null;
+    }
+    const allowedType =
+      AVATAR_TYPES.includes(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name);
+    if (!allowedType) {
+      setError('Choose a JPG, PNG or WebP image.');
       return;
     }
-    setBusy(true);
+    if (file.size > AVATAR_MAX_BYTES) {
+      setError('Image must be 5 MB or smaller.');
+      return;
+    }
+
+    const reduced = Boolean(reducedMotion);
+    setPhase('uploading');
+    setProgress(reduced ? 100 : 0);
+    const startedAt = performance.now();
+    const minMs = reduced ? 0 : 700;
+
+    if (!reduced) {
+      const tick = (now: number) => {
+        const pct = Math.min(94, Math.round(((now - startedAt) / minMs) * 94));
+        setProgress((prev) => Math.max(prev, pct));
+        if (now - startedAt < minMs) rafRef.current = requestAnimationFrame(tick);
+      };
+      rafRef.current = requestAnimationFrame(tick);
+    }
+
     try {
-      const dataUrl = await toAvatarDataUrl(file);
-      if (!setImage(dataUrl)) {
-        setError('This browser could not store the photo. Try a smaller image.');
+      const dataUrl = await toAvatarDataUrl(file, (pct) =>
+        setProgress((prev) => Math.max(prev, Math.min(97, Math.round(pct))))
+      );
+      const remaining = minMs - (performance.now() - startedAt);
+      if (remaining > 0) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, remaining));
       }
+      if (rafRef.current) window.cancelAnimationFrame(rafRef.current);
+      setProgress(100);
+      if (!setImage(dataUrl)) {
+        throw new Error('This browser could not store the photo. Try a smaller image.');
+      }
+      setPulse((value) => value + 1);
+      setPhase('success');
+      successTimer.current = window.setTimeout(() => {
+        successTimer.current = null;
+        setPhase('idle');
+        setProgress(0);
+      }, reduced ? 1200 : 1500);
     } catch (err) {
+      if (rafRef.current) window.cancelAnimationFrame(rafRef.current);
+      setPhase('idle');
+      setProgress(0);
       setError(err instanceof Error ? err.message : 'Unable to use that image.');
-    } finally {
-      setBusy(false);
     }
   };
 
+  const swapDuration = reducedMotion ? 0 : 0.18;
+  const swapEase = [0.22, 1, 0.36, 1] as const;
+  const enter = reducedMotion ? { opacity: 0 } : { opacity: 0, y: 5, scale: 0.94 };
+  const exit = reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.94 };
+
   return (
     <div className={`flex flex-wrap items-center gap-3.5 ${className}`}>
-      <ProfileAvatar profile={profile} className="h-14 w-14 text-base" />
+      <motion.div
+        key={pulse}
+        initial={pulse === 0 || reducedMotion ? false : { scale: 0.92, opacity: 0.7 }}
+        animate={{ scale: 1, opacity: 1 }}
+        transition={{ duration: reducedMotion ? 0 : 0.34, ease: [0.22, 1, 0.36, 1] }}
+        className={`rounded-full transition-shadow ${
+          phase === 'success'
+            ? 'ring-2 ring-[#f28c6b]/70 shadow-[0_0_24px_-4px_rgba(242,140,107,0.85)]'
+            : ''
+        }`}
+      >
+        <ProfileAvatar profile={profile} className="h-14 w-14 text-base" />
+      </motion.div>
       <div className="min-w-0 flex-1 space-y-2">
         <div className="text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8]">
           Avatar
@@ -217,20 +305,119 @@ export function AvatarEditor({
           <button
             type="button"
             onClick={() => inputRef.current?.click()}
-            disabled={busy}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2e323c] bg-[#13151b] px-2.5 py-1.5 text-[11px] font-medium text-[#cbd5e1] hover:border-[#e07a5f] disabled:opacity-60 cursor-pointer"
+            disabled={phase !== 'idle'}
+            aria-busy={busy || undefined}
+            className={`relative inline-flex min-h-[32px] min-w-[140px] items-center justify-center overflow-hidden rounded-lg border px-2.5 py-1.5 text-[11px] font-medium slotix-transition disabled:cursor-wait cursor-pointer ${
+              phase === 'success'
+                ? 'border-[#f28c6b]/60 bg-[#e07a5f]/15 text-[#f8fafc] shadow-[0_0_20px_-8px_rgba(242,140,107,0.85)]'
+                : phase === 'uploading'
+                  ? 'border-[#e07a5f]/50 bg-[#13151b] text-[#f8fafc]'
+                  : 'border-[#2e323c] bg-[#13151b] text-[#cbd5e1] hover:border-[#e07a5f]'
+            }`}
           >
-            <Upload className="h-3 w-3" />
-            {busy ? 'Reading…' : 'Upload image'}
+            {phase === 'uploading' && !reducedMotion && (
+              <span
+                aria-hidden="true"
+                className="absolute inset-y-0 left-0 bg-[linear-gradient(90deg,#E07A5F,#F28C6B)] transition-[width] duration-150 ease-out"
+                style={{ width: `${progress}%` }}
+              />
+            )}
+            {phase === 'uploading' && (
+              <span
+                aria-hidden="true"
+                className="absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.22),rgba(255,255,255,0)_55%)]"
+              />
+            )}
+            <span className="relative z-10 inline-grid place-items-center">
+              <span
+                aria-hidden="true"
+                className="invisible col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>Upload image</span>
+              </span>
+              <span className="col-start-1 row-start-1 inline-flex items-center justify-center">
+                <AnimatePresence mode="wait" initial={false}>
+                  {phase === 'uploading' ? (
+                    <motion.span
+                      key="uploading"
+                      initial={enter}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={exit}
+                      transition={{ duration: swapDuration, ease: swapEase }}
+                      className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                        progress > 72 ? 'text-[#090a0d]' : 'text-[#f8fafc]'
+                      }`}
+                    >
+                      <motion.span
+                        className="inline-flex"
+                        animate={
+                          reducedMotion ? undefined : { y: [0, -3, 0], opacity: [0.85, 1, 0.85] }
+                        }
+                        transition={
+                          reducedMotion
+                            ? { duration: 0 }
+                            : { duration: 1.05, repeat: Infinity, ease: 'easeInOut' }
+                        }
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                      </motion.span>
+                      <span>Uploading</span>
+                    </motion.span>
+                  ) : phase === 'success' ? (
+                    <motion.span
+                      key="success"
+                      initial={enter}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={exit}
+                      transition={{ duration: swapDuration, ease: swapEase }}
+                      className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap text-[#f8fafc]"
+                    >
+                      <ImageIcon
+                        className="h-3.5 w-3.5 text-[#f8b8a2]"
+                        style={{ filter: 'drop-shadow(0 0 5px rgba(242,140,107,0.95))' }}
+                      />
+                      <span>Uploaded</span>
+                    </motion.span>
+                  ) : (
+                    <motion.span
+                      key="idle"
+                      initial={enter}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={exit}
+                      transition={{ duration: swapDuration, ease: swapEase }}
+                      className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>Upload image</span>
+                    </motion.span>
+                  )}
+                </AnimatePresence>
+              </span>
+            </span>
+            <span className="sr-only" role="status">
+              {phase === 'uploading'
+                ? `Uploading ${Math.round(progress)}%`
+                : phase === 'success'
+                  ? 'Image uploaded'
+                  : ''}
+            </span>
           </button>
           {prefs.image && (
             <button
               type="button"
+              disabled={busy}
               onClick={() => {
+                if (successTimer.current) {
+                  window.clearTimeout(successTimer.current);
+                  successTimer.current = null;
+                }
+                setPhase('idle');
+                setProgress(0);
                 setImage(null);
                 setError(null);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2e323c] bg-[#13151b] px-2.5 py-1.5 text-[11px] font-medium text-[#94a3b8] hover:border-rose-400/60 hover:text-rose-300 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2e323c] bg-[#13151b] px-2.5 py-1.5 text-[11px] font-medium text-[#94a3b8] hover:border-rose-400/60 hover:text-rose-300 disabled:opacity-50 cursor-pointer"
             >
               <X className="h-3 w-3" />
               Remove photo
@@ -239,7 +426,7 @@ export function AvatarEditor({
           <input
             ref={inputRef}
             type="file"
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp"
             className="hidden"
             onChange={(event) => void handleFile(event)}
           />

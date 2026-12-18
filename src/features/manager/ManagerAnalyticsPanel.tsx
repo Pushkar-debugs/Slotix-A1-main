@@ -16,11 +16,11 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { BarChart3, Download, RefreshCw } from 'lucide-react';
+import { BarChart3, Check, Download, RefreshCw } from 'lucide-react';
+import { MorphActionButton } from '../../components/MorphActionButton';
 import { apiRequest } from '../../services/api';
 import { useToast } from '../../components/Toast';
 import {
-  ActionButton,
   AnimatedNumber,
   SectionHeader,
   SurfaceCard,
@@ -170,9 +170,14 @@ export function ManagerAnalyticsPanel({ locations }: { locations: ManagerLocatio
         title="Reports & analytics"
         subtitle="Daily, weekly, monthly, peak-hour, entry/exit, utilization and overstay reports from live database records."
         action={
-          <ActionButton size="sm" variant="secondary" onClick={() => void load()} disabled={loading}>
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-          </ActionButton>
+          <MorphActionButton
+            size="sm"
+            variant="secondary"
+            label="Refresh"
+            actionIcon={Check}
+            loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
+            onAction={() => load()}
+          />
         }
       />
 
@@ -311,8 +316,13 @@ export function ManagerAnalyticsPanel({ locations }: { locations: ManagerLocatio
                 <h2 className="flex items-center gap-2 text-sm font-semibold text-[#f8fafc]">
                   <BarChart3 className="w-4 h-4 text-[#e07a5f]" /> Daily parking activity
                 </h2>
-                <button
+                <MorphActionButton
                   type="button"
+                  variant="ghost"
+                  size="sm"
+                  label="CSV"
+                  actionIcon={Download}
+                  className="h-7 min-h-0 rounded-md px-2 py-1 text-[11px] text-[#e07a5f]"
                   onClick={() =>
                     downloadCsv(
                       `slotix-daily-report-${from}-to-${to}.csv`,
@@ -326,10 +336,7 @@ export function ManagerAnalyticsPanel({ locations }: { locations: ManagerLocatio
                       }))
                     )
                   }
-                  className="inline-flex items-center gap-1 text-[11px] text-[#e07a5f] cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" /> CSV
-                </button>
+                />
               </div>
               <div className="h-64">
                 <ResponsiveContainer width="100%" height="100%">
@@ -459,8 +466,13 @@ export function ManagerAnalyticsPanel({ locations }: { locations: ManagerLocatio
                 <h2 className="text-sm font-semibold text-[#f8fafc]">
                   Vehicle entry / exit comparison
                 </h2>
-                <button
+                <MorphActionButton
                   type="button"
+                  variant="ghost"
+                  size="sm"
+                  label="CSV"
+                  actionIcon={Download}
+                  className="h-7 min-h-0 rounded-md px-2 py-1 text-[11px] text-[#e07a5f]"
                   onClick={() =>
                     downloadCsv(
                       `slotix-entry-exit-${from}-to-${to}.csv`,
@@ -471,10 +483,7 @@ export function ManagerAnalyticsPanel({ locations }: { locations: ManagerLocatio
                       }))
                     )
                   }
-                  className="inline-flex items-center gap-1 text-[11px] text-[#e07a5f] cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" /> CSV
-                </button>
+                />
               </div>
               <div className="h-64">
                 <ResponsiveContainer width="100%" height="100%">
