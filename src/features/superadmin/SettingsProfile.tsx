@@ -1,6 +1,7 @@
 import { startTransition, useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { Car, Cctv, KeyRound, Lock, Save, ShieldCheck, UserRound } from 'lucide-react';
+import { Car, Cctv, KeyRound, Lock, RotateCcw, Save, ShieldCheck, UserCheck, UserRound } from 'lucide-react';
+import { MorphActionButton } from '../../components/MorphActionButton';
 import { apiRequest } from '../../services/api';
 import { UserProfile } from '../../types/slotix';
 import { AvatarEditor } from '../../components/ProfileAvatar';
@@ -10,9 +11,7 @@ import {
   Field,
   Pill,
   card,
-  ghostBtn,
   inputClass,
-  primaryBtn,
 } from './SuperAdminUI';
 
 const PREF_KEY = 'slotix.superAdmin.preferences';
@@ -65,6 +64,8 @@ export function SettingsProfile({ profile, onProfileUpdated }: SettingsProfilePr
 
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
+  const [profileSaved, setProfileSaved] = useState(false);
+  const [passwordSaved, setPasswordSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -90,6 +91,7 @@ export function SettingsProfile({ profile, onProfileUpdated }: SettingsProfilePr
   const saveProfile = async () => {
     setError(null);
     setNotice(null);
+    setProfileSaved(false);
     if (fullName.trim().length < 2) {
       setError('Enter your full name.');
       return;
@@ -101,6 +103,7 @@ export function SettingsProfile({ profile, onProfileUpdated }: SettingsProfilePr
         body: { fullName: fullName.trim(), phone: phone.trim() },
       });
       await onProfileUpdated?.();
+      setProfileSaved(true);
       setNotice('Profile saved.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save the profile.');
@@ -112,6 +115,7 @@ export function SettingsProfile({ profile, onProfileUpdated }: SettingsProfilePr
   const changePassword = async () => {
     setError(null);
     setNotice(null);
+    setPasswordSaved(false);
     if (newPassword.length < 8) {
       setError('The new password must be at least 8 characters.');
       return;
@@ -129,6 +133,7 @@ export function SettingsProfile({ profile, onProfileUpdated }: SettingsProfilePr
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
+      setPasswordSaved(true);
       setNotice('Password updated.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update the password.');
@@ -227,14 +232,21 @@ export function SettingsProfile({ profile, onProfileUpdated }: SettingsProfilePr
             </Field>
             <div className="flex items-center justify-between gap-2">
               <Pill tone="mint">Super Admin</Pill>
-              <button
+              <MorphActionButton
                 type="button"
-                className={primaryBtn}
-                disabled={savingProfile}
-                onClick={() => void saveProfile()}
-              >
-                <Save className="h-3.5 w-3.5" /> Save profile
-              </button>
+                variant="primary"
+                size="sm"
+                label="Save profile"
+                actionIcon={Save}
+                loadingIcon={<UserCheck className="h-4 w-4 animate-pulse" aria-hidden="true" />}
+                loading={savingProfile}
+                success={profileSaved}
+                onClick={(event) => {
+                  event.preventDefault();
+                  void saveProfile();
+                }}
+                className="rounded-lg px-4 py-2"
+              />
             </div>
           </div>
         </section>
@@ -286,14 +298,20 @@ export function SettingsProfile({ profile, onProfileUpdated }: SettingsProfilePr
               />
             </Field>
             <div className="flex justify-end">
-              <button
+              <MorphActionButton
                 type="button"
-                className={primaryBtn}
-                disabled={savingPassword}
-                onClick={() => void changePassword()}
-              >
-                <KeyRound className="h-3.5 w-3.5" /> Update password
-              </button>
+                variant="primary"
+                size="sm"
+                label="Update password"
+                actionIcon={ShieldCheck}
+                loading={savingPassword}
+                success={passwordSaved}
+                onClick={(event) => {
+                  event.preventDefault();
+                  void changePassword();
+                }}
+                className="rounded-lg px-4 py-2"
+              />
             </div>
           </div>
         </section>
@@ -351,9 +369,12 @@ export function SettingsProfile({ profile, onProfileUpdated }: SettingsProfilePr
             <span className="text-[10px] text-[#526074]">
               Preferences stay in this browser only.
             </span>
-            <button
+            <MorphActionButton
               type="button"
-              className={ghostBtn}
+              variant="secondary"
+              size="sm"
+              label="Reset"
+              actionIcon={RotateCcw}
               onClick={() => {
                 setPreferences(DEFAULT_PREFERENCES);
                 try {
@@ -362,9 +383,7 @@ export function SettingsProfile({ profile, onProfileUpdated }: SettingsProfilePr
                   // Nothing to store.
                 }
               }}
-            >
-              Reset
-            </button>
+            />
           </div>
         </section>
       )}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Ban,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -15,6 +16,7 @@ import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { DEMO_SA_LOCATION_OPTIONS, DEMO_SA_USERS } from '../../lib/demoData';
 import { SaLocationOption, SaUser } from './types';
 import { StaggerView } from '../../components/StaggerView';
+import { MorphActionButton } from '../../components/MorphActionButton';
 import {
   CardHeader,
   EmptyBlock,
@@ -25,7 +27,6 @@ import {
   ghostBtn,
   inputClass,
   microLabel,
-  primaryBtn,
   when,
 } from './SuperAdminUI';
 
@@ -186,9 +187,15 @@ export function UserRoleAdmin({ locationFilter }: UserRoleAdminProps) {
             Add owners, managers and customers directly, set roles and control account access
           </p>
         </div>
-        <button type="button" className={ghostBtn} onClick={() => void load()}>
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-        </button>
+        <MorphActionButton
+          type="button"
+          variant="secondary"
+          size="sm"
+          label="Refresh"
+          actionIcon={Check}
+          loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
+          onAction={() => load()}
+        />
       </div>
 
       {error && (
@@ -277,14 +284,19 @@ export function UserRoleAdmin({ locationFilter }: UserRoleAdminProps) {
                 </select>
               </Field>
             </div>
-            <button
+            <MorphActionButton
               type="button"
-              className={`${primaryBtn} w-full`}
-              disabled={busy}
-              onClick={() => void addUser()}
-            >
-              <UserPlus className="h-3.5 w-3.5" /> Add
-            </button>
+              variant="primary"
+              size="sm"
+              label="Add"
+              actionIcon={UserPlus}
+              loading={busy}
+              onClick={(event) => {
+                event.preventDefault();
+                void addUser();
+              }}
+              className="w-full rounded-lg px-4 py-2"
+            />
           </div>
         </section>
 
@@ -556,20 +568,24 @@ function ManageUserForm({
       </div>
       <div className="flex items-center justify-between gap-2 border-t border-white/[0.07] p-4">
         <span className={microLabel}>Audit logged</span>
-        <button
+        <MorphActionButton
           type="button"
-          className={primaryBtn}
+          variant="primary"
+          size="sm"
+          label="Save changes"
+          actionIcon={ShieldCheck}
+          loading={busy}
           disabled={busy || protectedOwner}
-          onClick={() =>
+          onClick={(event) => {
+            event.preventDefault();
             void onSave(user, {
               role,
               status,
               locationId: locationId ? Number(locationId) : null,
-            })
-          }
-        >
-          Save changes
-        </button>
+            });
+          }}
+          className="rounded-lg px-4 py-2"
+        />
       </div>
     </div>
   );

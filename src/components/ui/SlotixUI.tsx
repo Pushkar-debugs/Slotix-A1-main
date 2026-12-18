@@ -1,4 +1,5 @@
 import React from 'react';
+import { MorphActionButton, type MorphButtonSize, type MorphButtonVariant } from '../MorphActionButton';
 
 type IconComponent = React.ComponentType<{ className?: string }>;
 
@@ -66,8 +67,16 @@ export function SurfaceCard({
 }
 
 interface ActionButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
-  size?: 'sm' | 'md';
+  variant?: MorphButtonVariant;
+  size?: MorphButtonSize;
+  /** Visible idle label; also derives the default feedback icon. */
+  label?: React.ReactNode;
+  actionIcon?: React.ComponentType<{ className?: string }>;
+  loadingIcon?: React.ReactNode;
+  holdMs?: number;
+  loading?: boolean;
+  success?: boolean;
+  onAction?: () => void | Promise<unknown>;
 }
 
 export function ActionButton({
@@ -75,30 +84,19 @@ export function ActionButton({
   size = 'md',
   className = '',
   type = 'button',
+  children,
   ...rest
 }: ActionButtonProps) {
-  const sizeClasses =
-    size === 'sm'
-      ? 'px-3 py-2 text-xs rounded-lg min-h-[36px]'
-      : 'px-4 py-2.5 text-xs rounded-xl min-h-[40px]';
-
-  const variantClasses = {
-    primary:
-      'bg-[#e07a5f] hover:bg-[#f28c6b] text-[#140c09] font-semibold disabled:bg-[#1a1e28] disabled:text-[#64748b]',
-    secondary:
-      'bg-[#1a1e28] hover:bg-[#202430] hover:border-white/[0.13] text-[#f8fafc] border border-[#262932] font-semibold disabled:opacity-50',
-    ghost:
-      'bg-transparent hover:bg-[#1a1e28] text-[#94a3b8] hover:text-[#f8fafc] font-medium disabled:opacity-50',
-    danger:
-      'bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/35 font-semibold disabled:opacity-50',
-  }[variant];
-
   return (
-    <button
+    <MorphActionButton
       type={type}
-      className={`inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 slotix-transition slotix-press cursor-pointer disabled:cursor-not-allowed ${sizeClasses} ${variantClasses} ${className}`}
-      {...rest}
-    />
+      variant={variant}
+      size={size}
+      className={className}
+      {...(rest as React.ComponentProps<typeof MorphActionButton> & ActionButtonProps)}
+    >
+      {children}
+    </MorphActionButton>
   );
 }
 

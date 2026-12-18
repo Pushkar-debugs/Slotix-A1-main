@@ -12,6 +12,7 @@ import {
 import {
   BarChart3,
   Building2,
+  Check,
   CreditCard,
   Eye,
   EyeOff,
@@ -21,12 +22,15 @@ import {
   MapPin,
   QrCode,
   RefreshCw,
+  Save,
   Send,
   ShieldCheck,
   Sliders,
   Tag,
   Trash2,
+  UserCheck,
   UserCog,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
@@ -46,8 +50,10 @@ import { AdminDashboardPanels } from '../dashboards/AdminDashboardPanels';
 import { ReportsAnalyticsView } from '../reports/ReportsAnalyticsView';
 import { AvatarEditor } from '../../components/ProfileAvatar';
 import { UpiSettingsForm } from '../../components/UpiSettingsForm';
+import { VehicleEntryExitLogsPanel } from '../../components/VehicleEntryExitLogsPanel';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { StaggerView } from '../../components/StaggerView';
+import { MorphActionButton } from '../../components/MorphActionButton';
 import {
   DEMO_ADMIN_ASSIGNMENTS,
   DEMO_ADMIN_DASHBOARD,
@@ -322,6 +328,11 @@ export function AdminWorkspace({
     }
   };
 
+  const [profileSaved, setProfileSaved] = useState(false);
+  const [passwordSaved, setPasswordSaved] = useState(false);
+  const [feedbackSaved, setFeedbackSaved] = useState(false);
+  const [supportSavedId, setSupportSavedId] = useState<number | null>(null);
+
   const handleCreateManager = async (e: React.FormEvent) => {
     e.preventDefault();
     const email = managerEmail.trim().toLowerCase();
@@ -337,6 +348,7 @@ export function AdminWorkspace({
       notify('The password must be at least 6 characters.', 'error');
       return;
     }
+    setCreatedManager(null);
     setBusyKey('create-mgr');
     try {
       const res = await apiRequest<{
@@ -379,6 +391,7 @@ export function AdminWorkspace({
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    setProfileSaved(false);
     setBusyKey('profile');
     try {
       await apiRequest('/api/admin/profile', {
@@ -386,6 +399,7 @@ export function AdminWorkspace({
         body: { fullName: profileForm.fullName, phone: profileForm.phone },
       });
       await refreshProfile();
+      setProfileSaved(true);
       notify('Profile details saved.', 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Unable to save your profile.', 'error');
@@ -400,6 +414,7 @@ export function AdminWorkspace({
       notify('The new passwords do not match.', 'error');
       return;
     }
+    setPasswordSaved(false);
     setBusyKey('password');
     try {
       await apiRequest('/api/admin/profile/password', {
@@ -410,6 +425,7 @@ export function AdminWorkspace({
         },
       });
       setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      setPasswordSaved(true);
       notify('Password updated.', 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Unable to update the password.', 'error');
@@ -420,6 +436,7 @@ export function AdminWorkspace({
 
   const handleSendSuperAdminFeedback = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFeedbackSaved(false);
     setBusyKey('superadmin-feedback');
     try {
       await apiRequest('/api/admin/superadmin-feedback', {
@@ -431,6 +448,7 @@ export function AdminWorkspace({
           description: fbDescription,
         },
       });
+      setFeedbackSaved(true);
       notify('Feedback sent to the Super Admin inbox.', 'success');
       setFbSubject('');
       setFbDescription('');
@@ -447,12 +465,14 @@ export function AdminWorkspace({
     status: string,
     resolutionNotes: string
   ) => {
+    setSupportSavedId(null);
     setBusyKey(`sup-${reportId}`);
     try {
       await apiRequest(`/api/admin/support-reports/${reportId}`, {
         method: 'PATCH',
         body: { status, resolutionNotes },
       });
+      setSupportSavedId(reportId);
       notify('Customer report updated.', 'success');
       await loadAll();
     } catch (err) {
@@ -501,15 +521,16 @@ export function AdminWorkspace({
           </div>
           {/* Configuration panels own their own data load, so only one refresh control is shown. */}
           {section !== 'categories' && (
-            <button
+            <MorphActionButton
               type="button"
-              onClick={() => void loadAll()}
-              disabled={loading}
-              className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl border border-[#262932] bg-[#13151b] hover:border-[#e07a5f]/50 px-3 py-2 text-xs font-medium text-[#f8fafc] slotix-transition slotix-press cursor-pointer whitespace-nowrap"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-[#e07a5f]' : ''}`} />
-              Refresh
-            </button>
+              variant="secondary"
+              size="sm"
+              label="Refresh"
+              actionIcon={Check}
+              loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
+              onAction={() => loadAll()}
+              className="rounded-xl px-3 py-2"
+            />
           )}
         </div>
 
@@ -685,13 +706,16 @@ export function AdminWorkspace({
                 </div>
               </label>
 
-              <button
+              <MorphActionButton
                 type="submit"
-                disabled={busyKey === 'create-mgr' || !managerFacility}
-                className="w-full rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] disabled:bg-[#262932] disabled:text-[#64748b] py-2.5 font-bold text-[#090a0d] transition-colors cursor-pointer"
-              >
-                {busyKey === 'create-mgr' ? 'Creating manager...' : 'Create Parking Manager'}
-              </button>
+                variant="copper"
+                label="Create Parking Manager"
+                actionIcon={UserPlus}
+                loading={busyKey === 'create-mgr'}
+                success={Boolean(createdManager) && busyKey !== 'create-mgr'}
+                disabled={!managerFacility}
+                className="w-full rounded-lg py-2.5"
+              />
 
               {createdManager && (
                 <div className="rounded-lg border border-[#e07a5f]/30 bg-[#e07a5f]/10 p-3 space-y-1.5">
@@ -892,9 +916,12 @@ export function AdminWorkspace({
 
         {/* 5. REPORTS & ANALYTICS (admin only) */}
         {section === 'reports' && (
-          <ReportsAnalyticsView
-            locations={locations.map((loc) => ({ id: loc.id, name: loc.name, code: loc.code }))}
-          />
+          <div className="space-y-5">
+            <VehicleEntryExitLogsPanel />
+            <ReportsAnalyticsView
+              locations={locations.map((loc) => ({ id: loc.id, name: loc.name, code: loc.code }))}
+            />
+          </div>
         )}
 
         {/* 6. SETTINGS & PROFILE */}
@@ -990,13 +1017,17 @@ export function AdminWorkspace({
                   className={`${settingsInputClass} opacity-60 cursor-not-allowed`}
                 />
               </label>
-              <button
+              <MorphActionButton
                 type="submit"
-                disabled={busyKey === 'profile'}
-                className="w-full rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] disabled:bg-[#262932] disabled:text-[#64748b] py-2.5 text-xs font-bold text-[#090a0d] transition-colors cursor-pointer"
-              >
-                {busyKey === 'profile' ? 'Saving...' : 'Save profile'}
-              </button>
+                variant="copper"
+                label="Save profile"
+                actionIcon={Save}
+                loadingIcon={<UserCheck className="h-4 w-4 animate-pulse" aria-hidden="true" />}
+                loading={busyKey === 'profile'}
+                success={profileSaved}
+                holdMs={1400}
+                className="w-full rounded-lg py-2.5"
+              />
             </form>
           </div>
           )}
@@ -1059,13 +1090,15 @@ export function AdminWorkspace({
                   className={settingsInputClass}
                 />
               </label>
-              <button
+              <MorphActionButton
                 type="submit"
-                disabled={busyKey === 'password'}
-                className="w-full rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] disabled:bg-[#262932] disabled:text-[#64748b] py-2.5 text-xs font-bold text-[#090a0d] transition-colors cursor-pointer"
-              >
-                {busyKey === 'password' ? 'Updating...' : 'Update password'}
-              </button>
+                variant="copper"
+                label="Update password"
+                actionIcon={ShieldCheck}
+                loading={busyKey === 'password'}
+                success={passwordSaved}
+                className="w-full rounded-lg py-2.5"
+              />
             </form>
           </div>
           )}
@@ -1139,13 +1172,15 @@ export function AdminWorkspace({
                 />
               </label>
 
-              <button
+              <MorphActionButton
                 type="submit"
-                disabled={busyKey === 'superadmin-feedback'}
-                className="w-full rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] disabled:bg-[#262932] disabled:text-[#64748b] py-2.5 text-xs font-bold text-[#090a0d] transition-colors cursor-pointer"
-              >
-                {busyKey === 'superadmin-feedback' ? 'Sending...' : 'Submit to Super Admin'}
-              </button>
+                variant="copper"
+                label="Submit to Super Admin"
+                actionIcon={Send}
+                loading={busyKey === 'superadmin-feedback'}
+                success={feedbackSaved}
+                className="w-full rounded-lg py-2.5"
+              />
             </form>
           )}
           </div>
@@ -1211,9 +1246,14 @@ export function AdminWorkspace({
                       placeholder="Add admin resolution note..."
                       className="flex-1 rounded-lg bg-[#13151b] border border-[#262932] px-3 py-1.5 text-xs text-[#cbd5e1] placeholder:text-[#64748b]"
                     />
-                    <button
+                    <MorphActionButton
                       type="button"
-                      disabled={busyKey === `sup-${r.id}`}
+                      variant="secondary"
+                      size="sm"
+                      label="Save Note"
+                      actionIcon={Check}
+                      loading={busyKey === `sup-${r.id}`}
+                      success={supportSavedId === r.id}
                       onClick={() =>
                         void handleUpdateSupportReport(
                           r.id,
@@ -1221,10 +1261,8 @@ export function AdminWorkspace({
                           resolutionDrafts[r.id] || ''
                         )
                       }
-                      className="rounded-lg border border-[#2e323c] hover:border-[#e07a5f]/70 px-3 py-1.5 text-xs font-medium text-[#e07a5f] cursor-pointer whitespace-nowrap"
-                    >
-                      Save Note
-                    </button>
+                      className="min-h-0 rounded-lg px-3 py-1.5 text-xs font-medium text-[#e07a5f]"
+                    />
                   </div>
                 </div>
               ))

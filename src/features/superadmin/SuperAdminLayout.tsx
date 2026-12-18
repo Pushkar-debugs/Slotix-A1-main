@@ -14,6 +14,7 @@ import {
   Building2,
   ChevronDown,
   ChevronLeft,
+  FileSpreadsheet,
   LayoutDashboard,
   LifeBuoy,
   LogOut,
@@ -35,6 +36,7 @@ import { ProfileAvatar } from '../../components/ProfileAvatar';
 import { SlotixLogo } from '../../components/ui/SlotixUI';
 import { DisputesCenter } from './DisputesCenter';
 import { PlatformFinancials } from './PlatformFinancials';
+import { VehicleEntryExitLogsPanel } from '../../components/VehicleEntryExitLogsPanel';
 import { SoundToggle } from '../../components/SoundToggle';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { StaggerView } from '../../components/StaggerView';
@@ -45,12 +47,13 @@ export type SuperAdminSection =
   | 'users'
   | 'disputes'
   | 'finance'
+  | 'logs'
   | 'settings';
 
 interface NavEntry {
   id: SuperAdminSection;
   label: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }
 
 const NAV_GROUPS: { label: string; items: NavEntry[] }[] = [
@@ -72,6 +75,7 @@ const NAV_GROUPS: { label: string; items: NavEntry[] }[] = [
     items: [
       { id: 'disputes', label: 'Reports & Disputes', icon: LifeBuoy },
       { id: 'finance', label: 'Platform Financials', icon: BarChart3 },
+      { id: 'logs', label: 'Vehicle Logs', icon: FileSpreadsheet },
     ],
   },
   {
@@ -86,6 +90,7 @@ const SECTION_LABEL: Record<SuperAdminSection, string> = {
   users: 'Users, Owners & Staff',
   disputes: 'Reports & Disputes',
   finance: 'Platform Financials',
+  logs: 'Vehicle Logs',
   settings: 'Settings & Profile',
 };
 
@@ -227,6 +232,8 @@ export function SuperAdminLayout({
         return <DisputesCenter locationFilter={locationFilter} />;
       case 'finance':
         return <PlatformFinancials locationFilter={locationFilter} />;
+      case 'logs':
+        return <VehicleEntryExitLogsPanel locationId={locationFilter} />;
       default:
         return <PlatformDashboard locationFilter={locationFilter} onNavigate={go} />;
     }
@@ -236,13 +243,17 @@ export function SuperAdminLayout({
     <div className="flex min-h-screen bg-[#090a0d] text-[#f8fafc]">
       {/* Sidebar */}
       <aside
-        className={`slotix-sidebar-glass slotix-sidebar-anim ${
+        className={`slotix-sidebar slotix-sidebar-glass slotix-sidebar-anim ${
           sidebarToggling ? 'slotix-sidebar-toggling' : ''
-        } hidden shrink-0 flex-col overflow-hidden border-r border-white/[0.07] bg-[#0f1117]/80 lg:flex ${
-          collapsed ? 'w-[76px]' : 'w-64'
+        } sticky top-0 z-40 hidden h-screen shrink-0 flex-col overflow-hidden border-r border-white/[0.07] lg:flex ${
+          collapsed ? 'w-[72px]' : 'w-[256px]'
         }`}
       >
-        <div className="flex h-14 shrink-0 items-center gap-1 overflow-hidden border-b border-white/[0.07] px-1.5">
+        <div
+          className={`flex shrink-0 items-center overflow-hidden border-b border-white/[0.07] ${
+            collapsed ? 'gap-1 px-1.5 py-2.5' : 'gap-3 px-4 py-3.5'
+          }`}
+        >
           <span
             data-slotix-brand-target="superadmin-sidebar"
             onDoubleClick={(event) => {
@@ -250,7 +261,7 @@ export function SuperAdminLayout({
               toggleDemoMode();
             }}
             title="Double-click to toggle Demo Mode"
-            className="inline-flex shrink-0 cursor-pointer select-none"
+            className="inline-flex shrink-0 cursor-pointer select-none rounded-lg"
           >
             <SlotixLogo className={`h-8 w-8 ${brandSlotHidden ? 'opacity-0' : ''}`} />
           </span>
@@ -259,18 +270,10 @@ export function SuperAdminLayout({
             animate={{ opacity: collapsed ? 0 : 1, x: collapsed ? -4 : 0 }}
             transition={labelTransition}
             aria-hidden={collapsed ? true : undefined}
-            className="block min-w-0 flex-1 overflow-hidden whitespace-nowrap text-sm font-bold tracking-tight text-white"
+            className="block shrink-0 overflow-hidden whitespace-nowrap text-[15px] font-semibold tracking-[-0.01em] text-[#f8fafc]"
           >
-            Slotix <span className="text-[#f28c6b]">Ecosystem</span>
+            Slotix <span className="ml-1 tracking-[0.01em] text-[#e07a5f]">Ecosystem</span>
           </motion.span>
-          {demoMode && !collapsed && (
-            <span
-              title="Demo Mode is on: sample data is shown"
-              className="shrink-0 rounded border border-[#e07a5f]/40 bg-[#e07a5f]/10 px-1 py-0.5 text-[8px] font-semibold uppercase tracking-wider text-[#f28c6b]"
-            >
-              Demo
-            </span>
-          )}
           <button
             type="button"
             data-sound="toggle"
@@ -278,7 +281,7 @@ export function SuperAdminLayout({
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-expanded={!collapsed}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] text-[#64748b] transition-colors hover:text-white cursor-pointer"
+            className="ml-auto grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-white/[0.07] bg-[#13151b] text-[#94a3b8] hover:border-white/[0.15] hover:bg-[#1a1e28] hover:text-[#f8fafc] slotix-transition cursor-pointer"
           >
             <motion.span
               animate={{ rotate: collapsed ? 180 : 0 }}
@@ -291,18 +294,15 @@ export function SuperAdminLayout({
           </button>
         </div>
 
-        {!collapsed && (
-          <div className="whitespace-nowrap px-4 pb-2 pt-4 text-[10px] font-semibold uppercase tracking-widest text-[#f28c6b]">
-            Super Admin Ops
-          </div>
-        )}
-
-        <nav className="flex-1 overflow-y-auto overflow-x-hidden px-2 pb-4">
-          <div ref={navInnerRef} className="relative space-y-4">
+        <nav
+          className="obs-scroll flex-1 overflow-y-auto overflow-x-hidden px-3 py-3"
+          aria-label="Super admin navigation"
+        >
+          <div ref={navInnerRef} className="relative space-y-3">
           {visibleGroups.map((group) => (
             <div key={group.label}>
               {!collapsed && (
-                <div className="whitespace-nowrap px-2 pb-1.5 text-[10px] uppercase tracking-widest text-[#64748b]">
+                <div className="flex h-8 items-center whitespace-nowrap px-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#94a3b8]/80">
                   {group.label}
                 </div>
               )}
@@ -321,16 +321,20 @@ export function SuperAdminLayout({
                       onClick={() => go(item.id)}
                       title={collapsed ? item.label : undefined}
                       aria-label={collapsed ? item.label : undefined}
-                      className={`relative flex w-full items-center overflow-hidden rounded-lg border py-2 text-left text-xs transition-colors ${
-                        collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'
+                      aria-current={active ? 'page' : undefined}
+                      className={`slotix-nav-item group relative flex h-9 w-full items-center overflow-hidden whitespace-nowrap rounded-lg border border-transparent text-left font-medium cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e07a5f] ${
+                        collapsed ? 'justify-center px-0' : 'gap-3 pl-[15px] pr-3'
                       } ${
                         active
-                          ? 'border-transparent text-white'
-                          : 'border-transparent text-[#94a3b8] hover:bg-white/[0.04] hover:text-white'
+                          ? 'text-[#f8fafc]'
+                          : 'text-[#94a3b8] hover:bg-[#1a1e28] hover:text-white'
                       }`}
                     >
                       <Icon
-                        className={`relative z-10 h-4 w-4 shrink-0 ${active ? 'text-[#f28c6b]' : 'text-[#64748b]'}`}
+                        strokeWidth={active ? 2 : 1.75}
+                        className={`relative z-10 h-[18px] w-[18px] shrink-0 transition-transform duration-150 ${
+                          collapsed ? '' : 'group-hover:translate-x-[2px]'
+                        } ${active ? 'text-[#e07a5f]' : 'text-[#94a3b8] group-hover:text-white'}`}
                       />
                       <motion.span
                         initial={false}
@@ -375,8 +379,9 @@ export function SuperAdminLayout({
           </div>
         </nav>
 
-        <div className="border-t border-white/[0.07] p-3">
+        <div className="shrink-0 border-t border-white/[0.07] bg-[#101218]/90 p-2.5">
           <div
+            title={collapsed ? `${profile.fullName} · Super Admin` : undefined}
             className={`flex items-center overflow-hidden ${
               collapsed ? 'justify-center' : ''
             }`}
@@ -389,134 +394,125 @@ export function SuperAdminLayout({
               aria-hidden={collapsed ? true : undefined}
               className={`min-w-0 overflow-hidden ${collapsed ? 'w-0' : 'ml-2.5 flex-1'}`}
             >
-              <div className="truncate whitespace-nowrap text-xs font-medium text-white">
+              <div className="truncate whitespace-nowrap text-[12.5px] font-medium text-[#f8fafc]">
                 {profile.fullName}
               </div>
-              <span className="mt-0.5 inline-flex whitespace-nowrap rounded-full border border-[#f28c6b]/20 bg-[#f28c6b]/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-[#f28c6b]">
+              <span className="mt-0.5 inline-flex whitespace-nowrap rounded-full border border-white/[0.08] bg-[#1a1e28] px-1.5 py-px text-[10px] font-medium uppercase text-[#94a3b8]">
                 Super Admin
               </span>
             </motion.div>
-            {!collapsed && (
-              <div className="ml-auto flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => go('settings')}
-                  title="Settings & Profile"
-                  aria-label="Settings & Profile"
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#64748b] transition-colors hover:bg-white/[0.05] hover:text-[#f28c6b] cursor-pointer"
-                >
-                  <Settings className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={onLogout}
-                  title="Sign out"
-                  aria-label="Sign out"
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#64748b] transition-colors hover:bg-white/[0.05] hover:text-[#f43f5e] cursor-pointer"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
           </div>
+          <button
+            type="button"
+            onClick={onLogout}
+            aria-label="Sign out"
+            title={collapsed ? 'Sign out' : undefined}
+            className={`mt-2 flex w-full items-center overflow-hidden rounded-lg py-1.5 text-[12px] font-medium text-[#94a3b8] hover:bg-rose-500/10 hover:text-rose-400 focus-visible:bg-rose-500/10 focus-visible:text-rose-400 cursor-pointer ${
+              collapsed ? 'justify-center px-0' : 'gap-2 px-2'
+            }`}
+          >
+            <LogOut className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <motion.span
+              initial={false}
+              animate={{ opacity: collapsed ? 0 : 1, x: collapsed ? -4 : 0 }}
+              transition={labelTransition}
+              aria-hidden={collapsed ? true : undefined}
+              className={`overflow-hidden whitespace-nowrap ${collapsed ? 'w-0' : ''}`}
+            >
+              Sign Out
+            </motion.span>
+          </button>
         </div>
       </aside>
 
       {/* Main column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-white/[0.07] bg-[#090a0d] px-4">
-          <div className="hidden min-w-0 items-center gap-1.5 text-[11px] text-[#64748b] md:flex">
-            <span className="font-medium uppercase tracking-wider text-[#f28c6b]">Super Admin Ops</span>
-            <span className="text-[#526074]">·</span>
-            <span className="truncate text-[#cbd5e1]">{SECTION_LABEL[section]}</span>
-          </div>
+        <header className="slotix-print-hide flex h-14 shrink-0 items-center gap-2 border-b border-white/[0.07] bg-[#090a0d] px-4 sm:gap-3 lg:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto sm:gap-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="relative hidden w-56 shrink-0 items-center lg:flex">
+              <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#526074]" />
+              <input
+                ref={searchRef}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Quick switch…"
+                className="h-8 w-full rounded-lg border border-white/[0.08] bg-[#13151b] pl-8 pr-12 text-xs text-[#f8fafc] placeholder:text-[#64748b] outline-none focus:border-[#f28c6b]/40"
+              />
+              <span className="pointer-events-none absolute right-2 rounded border border-white/[0.08] px-1 text-[9px] text-[#526074]">
+                ⌘K
+              </span>
+            </div>
 
-          <div className="relative ml-auto hidden w-56 items-center sm:flex">
-            <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#526074]" />
-            <input
-              ref={searchRef}
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Quick switch…"
-              className="w-full rounded-lg border border-white/[0.08] bg-[#1a1e28] py-1.5 pl-8 pr-12 text-[11px] text-white placeholder:text-[#64748b] outline-none focus:border-[#f28c6b]/40"
-            />
-            <span className="pointer-events-none absolute right-2 rounded border border-white/[0.08] px-1 text-[9px] text-[#526074]">
-              ⌘K
+            <div className="relative shrink-0">
+              <select
+                value={locationFilter ?? ''}
+                onChange={(event) =>
+                  setLocationFilter(event.target.value ? Number(event.target.value) : null)
+                }
+                aria-label="Filter by location"
+                className="h-8 max-w-[180px] appearance-none rounded-lg border border-white/[0.08] bg-[#13151b] pl-3 pr-8 text-xs font-medium text-[#cbd5e1] outline-none hover:border-white/[0.15] focus:border-[#f28c6b]/40"
+              >
+                <option value="">All locations</option>
+                {locations.map((location) => (
+                  <option key={location.id} value={location.id}>
+                    {location.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-[#64748b]" />
+            </div>
+
+            <span className="hidden h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.08] bg-[#13151b] px-2.5 text-[10.5px] text-[#94a3b8] xl:inline-flex">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#f28c6b]" />
+              Synced {syncedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
             </span>
-          </div>
+            <span className="slotix-live-pill h-8 shrink-0 whitespace-nowrap">Live</span>
 
-          <div className="relative">
-            <select
-              value={locationFilter ?? ''}
-              onChange={(event) =>
-                setLocationFilter(event.target.value ? Number(event.target.value) : null)
-              }
-              aria-label="Filter by location"
-              className="appearance-none rounded-lg border border-white/[0.08] bg-[#1a1e28] py-1.5 pl-3 pr-8 text-[11px] text-[#cbd5e1] outline-none focus:border-[#f28c6b]/40"
-            >
-              <option value="">All locations</option>
-              {locations.map((location) => (
-                <option key={location.id} value={location.id}>
-                  {location.name}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-[#64748b]" />
-          </div>
+            <span className="hidden shrink-0 sm:inline-flex">
+              <SoundToggle />
+            </span>
 
-          <span className="hidden items-center gap-1.5 rounded-full border border-white/[0.08] px-2.5 py-1 text-[9px] font-semibold uppercase tracking-wider text-[#94a3b8] md:inline-flex">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#f28c6b]" />
-            Synced {syncedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
-          </span>
-          <span className="slotix-live-pill">
-            Live
-          </span>
-
-          <span className="hidden sm:inline-flex">
-            <SoundToggle />
-          </span>
-
-          <button
-            type="button"
-            onClick={toggleDemoMode}
-            aria-pressed={demoMode}
-            title={
-              demoMode
-                ? 'Demo Mode is ON: sample data is shown. Double-click the sidebar logo or click here to turn it off.'
-                : 'Live mode: real data only. Double-click the sidebar logo or click here to turn Demo Mode on.'
-            }
-            className={`hidden h-7 items-center gap-1.5 rounded-lg border px-2 text-[10px] font-semibold slotix-transition cursor-pointer sm:inline-flex ${
-              demoMode
-                ? 'border-[#e07a5f]/45 bg-[#e07a5f]/12 text-[#f28c6b]'
-                : 'border-white/[0.08] bg-[#13151b] text-[#94a3b8] hover:border-white/[0.15] hover:text-[#f8fafc]'
-            }`}
-          >
-            <span
-              aria-hidden="true"
-              className={`h-1.5 w-1.5 rounded-full ${
-                demoMode ? 'bg-[#f28c6b]' : 'bg-emerald-400'
-              }`}
-            />
-            {demoMode ? 'Demo ON' : 'Live'}
-          </button>
-
-          <div className="relative">
             <button
               type="button"
-              onClick={() => setProfileOpen((value) => !value)}
-              className="flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#1a1e28] px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#cbd5e1]"
+              onClick={toggleDemoMode}
+              aria-pressed={demoMode}
+              title={
+                demoMode
+                  ? 'Demo Mode is ON: sample data is shown. Double-click the sidebar logo or click here to turn it off.'
+                  : 'Live mode: real data only. Double-click the sidebar logo or click here to turn Demo Mode on.'
+              }
+              className={`hidden h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-medium slotix-transition cursor-pointer sm:inline-flex ${
+                demoMode
+                  ? 'border-[#e07a5f]/45 bg-[#e07a5f]/12 text-[#f28c6b]'
+                  : 'border-white/[0.08] bg-[#13151b] text-[#94a3b8] hover:border-white/[0.15] hover:text-[#f8fafc]'
+              }`}
             >
-              <ProfileAvatar profile={profile} className="h-[22px] w-[22px] text-[10px]" />
-              super_admin
-              <ChevronDown className="h-3 w-3 text-[#64748b]" />
+              <span
+                aria-hidden="true"
+                className={`h-1.5 w-1.5 rounded-full ${
+                  demoMode ? 'bg-[#f28c6b]' : 'bg-emerald-400'
+                }`}
+              />
+              {demoMode ? 'Demo ON' : 'Live'}
             </button>
+
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setProfileOpen((value) => !value)}
+                className="inline-flex h-8 items-center gap-2 whitespace-nowrap rounded-lg border border-white/[0.08] bg-[#13151b] px-1.5 text-left text-xs font-medium text-[#f8fafc] hover:border-white/[0.15] hover:bg-[#1a1e28] slotix-transition cursor-pointer sm:pr-2.5"
+              >
+                <ProfileAvatar profile={profile} className="h-[22px] w-[22px] text-[10px]" />
+                <span className="hidden max-w-[120px] truncate sm:inline">Super Admin</span>
+                <ChevronDown className="hidden h-3 w-3 text-[#64748b] sm:block" />
+              </button>
             {profileOpen && (
-              <div className="slotix-pop-in absolute right-0 top-10 z-20 w-48 rounded-xl border border-white/[0.08] bg-[#1a1e28] p-1.5 shadow-xl">
+              <div className="slotix-pop-in absolute right-0 top-10 z-20 w-60 rounded-xl border border-white/[0.1] bg-[#13151b] p-1.5 shadow-2xl">
                 <div className="px-2 py-1.5">
-                  <div className="truncate text-[11px] font-medium text-white">
+                  <div className="truncate text-[12.5px] font-semibold text-[#f8fafc]">
                     {profile.fullName}
                   </div>
-                  <div className="truncate text-[10px] text-[#64748b]">{profile.email}</div>
+                  <div className="truncate text-[11px] text-[#94a3b8]">{profile.email}</div>
                 </div>
                 <button
                   type="button"
@@ -524,7 +520,7 @@ export function SuperAdminLayout({
                     setProfileOpen(false);
                     go('settings');
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[11px] text-[#cbd5e1] transition-colors hover:bg-white/[0.05] hover:text-[#f28c6b]"
+                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-[#cbd5e1] transition-colors hover:bg-[#1a1e28] hover:text-[#f28c6b]"
                 >
                   <Settings className="h-3.5 w-3.5" />
                   Settings &amp; Profile
@@ -532,13 +528,14 @@ export function SuperAdminLayout({
                 <button
                   type="button"
                   onClick={onLogout}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[11px] text-[#cbd5e1] transition-colors hover:bg-white/[0.05] hover:text-[#f43f5e]"
+                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-[#cbd5e1] transition-colors hover:bg-[#1a1e28] hover:text-[#f43f5e]"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                   Sign out
                 </button>
               </div>
             )}
+            </div>
           </div>
         </header>
 

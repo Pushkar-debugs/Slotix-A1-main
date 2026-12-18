@@ -313,10 +313,19 @@ export function CommandPalette({
     inputRef.current?.focus();
   };
 
+  const closePalette = React.useCallback(() => {
+    if (confirmTimer.current) {
+      window.clearTimeout(confirmTimer.current);
+      confirmTimer.current = null;
+    }
+    setConfirm(null);
+    onOpenChange(false);
+  }, [onOpenChange]);
+
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {
       event.preventDefault();
-      if (!confirm) onOpenChange(false);
+      if (!confirm) closePalette();
       return;
     }
     if (confirm) return;
@@ -343,12 +352,14 @@ export function CommandPalette({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+          onClick={closePalette}
         >
           <button
             type="button"
             aria-label="Close command palette"
-            onClick={() => {
-              if (!confirm) onOpenChange(false);
+            onClick={(event) => {
+              event.stopPropagation();
+              closePalette();
             }}
             className="absolute inset-0 cursor-default bg-[#090a0d]/72"
           />
@@ -358,6 +369,8 @@ export function CommandPalette({
             exit={{ opacity: 0, scale: 0.98 }}
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
             onKeyDown={handleKeyDown}
+            onClick={(event) => event.stopPropagation()}
+            onMouseDown={(event) => event.stopPropagation()}
             role="dialog"
             aria-modal="true"
             aria-label="Slotix command palette"

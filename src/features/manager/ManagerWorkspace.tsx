@@ -9,11 +9,14 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  Activity,
   AlertTriangle,
   BarChart3,
   Building2,
   Camera,
+  Check,
   CheckCircle2,
+  Video,
   Clock3,
   CreditCard,
   FileText,
@@ -25,6 +28,7 @@ import {
   Plus,
   QrCode,
   RefreshCw,
+  Save,
   ShieldAlert,
   Wrench,
   Play,
@@ -40,7 +44,9 @@ import { PlateBadge } from '../../components/PlateBadge';
 import { useToast } from '../../components/Toast';
 import { DashboardSkeleton } from '../../components/ui/SlotixUI';
 import { HoldToDelete } from '../../components/HoldToDelete';
+import { MorphActionButton } from '../../components/MorphActionButton';
 import { PlateFilterBar } from '../../components/PlateFilterBar';
+import { VehicleLogExportButton } from '../../components/VehicleLogExportButton';
 import {
   formatElapsedDuration,
   formatExactDetectionTime,
@@ -1399,15 +1405,16 @@ export function ManagerWorkspace({
           </div>
           {/* Ops panels own their own data load, so only one refresh control is shown. */}
           {!['time', 'feedback', 'settings'].includes(section) && (
-            <button
+            <MorphActionButton
               type="button"
-              onClick={() => void loadDashboardAndAll()}
-              disabled={loading}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2e323c] bg-[#13151b] hover:border-[#3a3f4b] px-3 py-2 text-xs font-medium text-[#cbd5e1] cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-[#e07a5f]' : ''}`} />
-              Refresh
-            </button>
+              variant="secondary"
+              size="sm"
+              label="Refresh"
+              actionIcon={Check}
+              loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
+              onAction={() => loadDashboardAndAll()}
+              className="rounded-lg px-3 py-2"
+            />
           )}
         </div>
 
@@ -1467,28 +1474,38 @@ export function ManagerWorkspace({
                       <RefreshCw className="w-3.5 h-3.5" />
                       Restart Worker
                     </button>
-                    <button
+                    <MorphActionButton
                       type="button"
+                      variant="copper"
+                      size="sm"
+                      label="Add RTSP Camera"
+                      actionIcon={Check}
+                      loadingIcon={<Video className="h-4 w-4 animate-pulse" aria-hidden="true" />}
                       onClick={() => {
                         setShowCameraForm(true);
                         resetNewCamera('rtsp');
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] px-3 py-1.5 text-xs font-bold text-[#090a0d] cursor-pointer"
+                      className="rounded-lg px-3 py-1.5"
                     >
-                      <Plus className="w-3.5 h-3.5" />
-                      Add RTSP Camera
-                    </button>
-                    <button
+                      <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Add RTSP Camera</span>
+                    </MorphActionButton>
+                    <MorphActionButton
                       type="button"
+                      variant="secondary"
+                      size="sm"
+                      label="Add Uploaded Video Camera"
+                      actionIcon={Check}
+                      loadingIcon={<Video className="h-4 w-4 animate-pulse" aria-hidden="true" />}
                       onClick={() => {
                         setShowCameraForm(true);
                         resetNewCamera('video');
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#2e323c] bg-[#13151b] hover:border-[#e07a5f] px-3 py-1.5 text-xs font-semibold text-[#cbd5e1] cursor-pointer"
+                      className="rounded-lg px-3 py-1.5"
                     >
-                      <Play className="w-3.5 h-3.5" />
-                      Add Uploaded Video Camera
-                    </button>
+                      <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Add Video Camera</span>
+                    </MorphActionButton>
                   </div>
                 </div>
 
@@ -1668,13 +1685,18 @@ export function ManagerWorkspace({
                       </label>
                     </div>
                     <div className="flex gap-2">
-                      <button
+                      <MorphActionButton
                         type="submit"
-                        disabled={busyKey === 'create-camera'}
-                        className="rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] px-4 py-2 text-xs font-bold text-[#090a0d] cursor-pointer disabled:opacity-50"
+                        variant="copper"
+                        label="Create Camera"
+                        actionIcon={Check}
+                        loadingIcon={<Video className="h-4 w-4 animate-pulse" aria-hidden="true" />}
+                        loading={busyKey === 'create-camera'}
+                        className="rounded-lg px-4 py-2"
                       >
-                        {busyKey === 'create-camera' ? 'Creating...' : 'Create Camera'}
-                      </button>
+                        <Camera className="h-4 w-4" aria-hidden="true" />
+                        <span>Create Camera</span>
+                      </MorphActionButton>
                       <button
                         type="button"
                         onClick={() => setShowCameraForm(false)}
@@ -1962,13 +1984,15 @@ export function ManagerWorkspace({
                             </label>
                           </div>
                           <div className="flex gap-2">
-                            <button
+                            <MorphActionButton
                               type="submit"
-                              disabled={busyKey === 'update-camera'}
-                              className="rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] px-3 py-1.5 text-[11px] font-bold text-[#090a0d] cursor-pointer disabled:opacity-50"
-                            >
-                              {busyKey === 'update-camera' ? 'Saving…' : 'Save changes'}
-                            </button>
+                              variant="copper"
+                              size="sm"
+                              label="Save changes"
+                              actionIcon={Check}
+                              loading={busyKey === 'update-camera'}
+                              className="min-h-0 rounded-lg px-3 py-1.5"
+                            />
                             <button
                               type="button"
                               onClick={() => {
@@ -2088,31 +2112,33 @@ export function ManagerWorkspace({
                             className="rounded-lg bg-[#090a0d] border border-[#2e323c] px-2.5 py-1.5 text-[11px] text-[#f8fafc] placeholder:text-[#64748b]"
                           />
                         </div>
-                        <button
+                        <MorphActionButton
                           type="button"
+                          variant="copper"
+                          size="sm"
+                          label="Save sign-in"
+                          actionIcon={Save}
+                          loading={busyKey === 'save-camera-creds'}
                           onClick={() => void handleSaveCameraCredentials()}
-                          disabled={busyKey === 'save-camera-creds'}
-                          className="w-full rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] px-3 py-1.5 text-[11px] font-bold text-[#090a0d] cursor-pointer disabled:opacity-50"
-                        >
-                          {busyKey === 'save-camera-creds' ? 'Saving…' : 'Save sign-in'}
-                        </button>
+                          className="w-full min-h-0 rounded-lg px-3 py-1.5"
+                        />
                         <p className="text-[10px] text-[#64748b]">
                           Needed when the camera app protects its RTSP stream (401 Unauthorized).
                         </p>
                       </div>
 
                       <div className="flex gap-2">
-                        <button
+                        <MorphActionButton
                           type="button"
+                          variant="copper"
+                          size="sm"
+                          label="Reconnect / Test Stream"
+                          actionIcon={CheckCircle2}
+                          loading={busyKey === `test-camera-${selectedCamera.id}`}
+                          loadingIcon={<Activity className="h-4 w-4 animate-pulse" aria-hidden="true" />}
                           onClick={() => handleTestCameraStream(selectedCamera.id)}
-                          disabled={busyKey === `test-camera-${selectedCamera.id}`}
-                          className="flex-1 rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] px-3 py-2 text-xs font-bold text-[#090a0d] cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
-                        >
-                          <Play className="w-3 h-3" />
-                          {busyKey === `test-camera-${selectedCamera.id}`
-                            ? 'Connecting...'
-                            : 'Reconnect / Test Stream'}
-                        </button>
+                          className="flex-1 rounded-lg px-3 py-2"
+                        />
                         <button
                           type="button"
                           onClick={() => setSelectedCamera(null)}
@@ -2234,14 +2260,16 @@ export function ManagerWorkspace({
                                         placeholder="MH12AB1234"
                                         className="h-7 flex-1 rounded border border-[#2e323c] bg-[#090a0d] px-2 font-mono text-[11px] text-[#f8fafc]"
                                       />
-                                      <button
+                                      <MorphActionButton
                                         type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        label="Save"
+                                        actionIcon={Check}
+                                        loading={busyKey === `plate-${ev.id}`}
                                         onClick={() => void handleSavePlate(ev.id)}
-                                        disabled={busyKey === `plate-${ev.id}`}
-                                        className="rounded border border-[#e07a5f]/30 bg-[#e07a5f]/10 hover:bg-[#e07a5f]/20 px-2 py-1 text-[10px] font-semibold text-[#f28c6b] cursor-pointer disabled:opacity-50"
-                                      >
-                                        {busyKey === `plate-${ev.id}` ? 'Saving…' : 'Save'}
-                                      </button>
+                                        className="min-h-0 rounded border border-[#e07a5f]/30 bg-[#e07a5f]/10 px-2 py-1 text-[10px] font-semibold text-[#f28c6b] hover:bg-[#e07a5f]/20"
+                                      />
                                       <button
                                         type="button"
                                         onClick={() => {
@@ -2293,6 +2321,16 @@ export function ManagerWorkspace({
               onChange={setPlateFilters}
               resultCount={filteredCctvEvents.length}
               totalCount={cctvEvents.length}
+              actions={
+                <VehicleLogExportButton
+                  search={plateFilters.q}
+                  fromIso={plateClientBounds.fromIso}
+                  toIso={plateClientBounds.toIso}
+                  locationId={selectedLocId}
+                  cameraId={selectedCameraId}
+                  events={demoMode ? cctvEvents : undefined}
+                />
+              }
             />
             {cctvEvents.length > 0 && filteredCctvEvents.length === 0 && (
               <div className="rounded-xl bg-[#13151b] border border-[#262932] p-6 text-center text-xs text-[#94a3b8]">

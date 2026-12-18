@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
-import { motion } from 'motion/react';
-import { Cctv, KeyRound, Lock, QrCode, Sliders, UserCircle2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
+import { Cctv, KeyRound, Lock, QrCode, Save, ShieldCheck, Sliders, UserCheck, UserCircle2 } from 'lucide-react';
+import { MorphActionButton } from '../../components/MorphActionButton';
 import { apiRequest } from '../../services/api';
 import { useToast } from '../../components/Toast';
 import { useAuth } from '../../context/AuthContext';
@@ -49,8 +50,12 @@ function SettingsHeading({
 export function ManagerSettingsPanel() {
   const { notify } = useToast();
   const { profile, refreshProfile } = useAuth();
+  const reducedMotion = useReducedMotion();
   const [tab, setTab] = useState<SettingsTab>('profile');
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [profileFeedback, setProfileFeedback] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [passwordSaved, setPasswordSaved] = useState(false);
+  const feedbackTimer = useRef<number | null>(null);
   const [profileForm, setProfileForm] = useState({ fullName: '', phone: '' });
   const [passwordForm, setPasswordForm] = useState({
     currentPassword: '',
@@ -63,9 +68,21 @@ export function ManagerSettingsPanel() {
     setProfileForm({ fullName: profile.fullName ?? '', phone: profile.phone ?? '' });
   }, [profile]);
 
+  useEffect(
+    () => () => {
+      if (feedbackTimer.current) window.clearTimeout(feedbackTimer.current);
+    },
+    []
+  );
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (feedbackTimer.current) {
+      window.clearTimeout(feedbackTimer.current);
+      feedbackTimer.current = null;
+    }
     setBusyKey('profile');
+    setProfileFeedback('saving');
     try {
       await apiRequest('/api/manager/profile', {
         method: 'PATCH',
@@ -73,8 +90,14 @@ export function ManagerSettingsPanel() {
       });
       await refreshProfile();
       notify('Profile details saved.', 'success');
+      setProfileFeedback('saved');
+      feedbackTimer.current = window.setTimeout(() => {
+        feedbackTimer.current = null;
+        setProfileFeedback('idle');
+      }, 1400);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Unable to save your profile.', 'error');
+      setProfileFeedback('idle');
     } finally {
       setBusyKey(null);
     }
@@ -86,6 +109,7 @@ export function ManagerSettingsPanel() {
       notify('The new passwords do not match.', 'error');
       return;
     }
+    setPasswordSaved(false);
     setBusyKey('password');
     try {
       await apiRequest('/api/manager/profile/password', {
@@ -96,6 +120,7 @@ export function ManagerSettingsPanel() {
         },
       });
       setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      setPasswordSaved(true);
       notify('Password updated.', 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Unable to update the password.', 'error');
@@ -188,13 +213,24 @@ export function ManagerSettingsPanel() {
               />
             </label>
 
-            <button
+            <MorphActionButton
               type="submit"
-              disabled={busyKey === 'profile'}
-              className="w-full rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] disabled:bg-[#262932] disabled:text-[#64748b] py-2.5 text-xs font-bold text-[#090a0d] transition-colors cursor-pointer"
-            >
-              {busyKey === 'profile' ? 'Saving…' : 'Save profile'}
-            </button>
+              variant="copper"
+              label="Save profile"
+              actionIcon={Save}
+              loadingIcon={<UserCheck className="h-4 w-4 animate-pulse" aria-hidden="true" />}
+              holdMs={1400}
+              loading={profileFeedback === 'saving'}
+              success={profileFeedback === 'saved'}
+              aria-label={
+                profileFeedback === 'saving'
+                  ? 'Saving profile'
+                  : profileFeedback === 'saved'
+                    ? 'Profile saved'
+                    : undefined
+              }
+              className="w-full rounded-lg py-2.5"
+            />
           </form>
         )}
 
@@ -254,13 +290,15 @@ export function ManagerSettingsPanel() {
               />
             </label>
 
-            <button
+            <MorphActionButton
               type="submit"
-              disabled={busyKey === 'password'}
-              className="w-full rounded-lg bg-[#f28c6b] hover:bg-[#e07a5f] disabled:bg-[#262932] disabled:text-[#64748b] py-2.5 text-xs font-bold text-[#090a0d] transition-colors cursor-pointer"
-            >
-              {busyKey === 'password' ? 'Updating…' : 'Update password'}
-            </button>
+              variant="copper"
+              label="Update password"
+              actionIcon={ShieldCheck}
+              loading={busyKey === 'password'}
+              success={passwordSaved}
+              className="w-full rounded-lg py-2.5"
+            />
 
             <p className="flex items-center gap-1.5 text-[10.5px] text-[#64748b]">
               <Sliders className="w-3 h-3" /> Password changes are written to the audit log.

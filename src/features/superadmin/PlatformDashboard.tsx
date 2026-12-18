@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Building2,
   Camera,
+  Check,
   CircleAlert,
   IndianRupee,
   MapPin,
@@ -20,11 +21,9 @@ import {
   LoadingBlock,
   Pill,
   card,
-  ghostBtn,
   innerCard,
   inr,
   microLabel,
-  primaryBtn,
 } from './SuperAdminUI';
 import type { SuperAdminSection } from './SuperAdminLayout';
 import { DashboardHeroArt } from '../dashboards/DashboardHeroArt';
@@ -32,6 +31,7 @@ import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { DEMO_SA_LOCATIONS, DEMO_SA_OVERVIEW } from '../../lib/demoData';
 import superAdminGlobe from '../../assets/super-admin-globe.jpg';
 import { StaggerView } from '../../components/StaggerView';
+import { MorphActionButton } from '../../components/MorphActionButton';
 import {
   AnimatedNumber,
   EqualizerBars,
@@ -96,10 +96,15 @@ export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashbo
             Global platform telemetry across all registered parking locations
           </p>
         </div>
-        <button type="button" onClick={() => void load()} className={ghostBtn}>
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Refresh
-        </button>
+        <MorphActionButton
+          type="button"
+          variant="secondary"
+          size="sm"
+          label="Refresh"
+          actionIcon={Check}
+          loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
+          onAction={() => load()}
+        />
       </div>
 
       {error && (
@@ -148,18 +153,33 @@ export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashbo
               verified revenue and abnormal activity update as they happen.
             </p>
             <div className="mt-5 flex flex-wrap gap-2">
-              <button type="button" className={primaryBtn} onClick={() => onNavigate('infrastructure')}>
-                <Plus className="h-3.5 w-3.5" />
-                Onboard New Location
-              </button>
-              <button type="button" className={ghostBtn} onClick={() => onNavigate('users')}>
-                <UserPlus className="h-3.5 w-3.5" />
-                Add User or Staff
-              </button>
-              <button type="button" className={ghostBtn} onClick={() => onNavigate('settings')}>
-                <ShieldAlert className="h-3.5 w-3.5" />
-                Settings &amp; Profile
-              </button>
+              <MorphActionButton
+                type="button"
+                variant="primary"
+                size="sm"
+                label="Onboard New Location"
+                actionIcon={Plus}
+                onClick={() => onNavigate('infrastructure')}
+                className="rounded-lg px-4 py-2"
+              />
+              <MorphActionButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                label="Add User or Staff"
+                actionIcon={UserPlus}
+                onClick={() => onNavigate('users')}
+                className="rounded-lg px-4 py-2"
+              />
+              <MorphActionButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                label="Settings & Profile"
+                actionIcon={ShieldAlert}
+                onClick={() => onNavigate('settings')}
+                className="rounded-lg px-4 py-2"
+              />
             </div>
           </div>
         </section>

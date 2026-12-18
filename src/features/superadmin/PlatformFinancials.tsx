@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { IndianRupee, Receipt, RefreshCw, TrendingUp } from 'lucide-react';
+import { Check, IndianRupee, Receipt, RefreshCw, TrendingUp } from 'lucide-react';
+import { MorphActionButton } from '../../components/MorphActionButton';
 import { apiRequest } from '../../services/api';
 import { SaFinance } from './types';
 import {
@@ -8,7 +9,6 @@ import {
   LoadingBlock,
   Pill,
   card,
-  ghostBtn,
   innerCard,
   inr,
   microLabel,
@@ -75,9 +75,15 @@ export function PlatformFinancials({ locationFilter }: PlatformFinancialsProps) 
             Verified gross revenue and payment health across every location
           </p>
         </div>
-        <button type="button" className={ghostBtn} onClick={() => void load()}>
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-        </button>
+        <MorphActionButton
+          type="button"
+          variant="secondary"
+          size="sm"
+          label="Refresh"
+          actionIcon={Check}
+          loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
+          onAction={() => load()}
+        />
       </div>
 
       {error && (
