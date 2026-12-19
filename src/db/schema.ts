@@ -472,6 +472,35 @@ export const cctvEvents = pgTable(
   ]
 );
 
+// 12b. Remote video scan queue for uploaded ANPR videos (Supabase Storage backed)
+export const videoScanJobs = pgTable(
+  'video_scan_jobs',
+  {
+    id: serial('id').primaryKey(),
+    locationId: integer('location_id')
+      .notNull()
+      .references(() => parkingLocations.id, { onDelete: 'cascade' }),
+    cameraId: integer('camera_id')
+      .notNull()
+      .references(() => cameras.id, { onDelete: 'cascade' }),
+    direction: text('direction').notNull().default('IN'), // 'IN' | 'OUT'
+    originalName: text('original_name').default(''),
+    storagePath: text('storage_path').notNull(),
+    status: text('status').notNull().default('queued'), // 'queued' | 'processing' | 'completed' | 'failed'
+    errorMessage: text('error_message').default(''),
+    summaryJson: text('summary_json').notNull().default('{}'),
+    claimedBy: text('claimed_by').default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('video_scan_jobs_status_idx').on(table.status, table.createdAt),
+    index('video_scan_jobs_location_idx').on(table.locationId),
+    index('video_scan_jobs_camera_idx').on(table.cameraId, table.createdAt),
+  ]
+);
+
 // 13. Operational & Shift Handover Reports
 export const operationalReports = pgTable(
   'operational_reports',
