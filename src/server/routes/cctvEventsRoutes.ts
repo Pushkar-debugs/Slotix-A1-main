@@ -8,6 +8,7 @@ import { type AuthRequest, requireAuth, requireRole } from '../../middleware/aut
 import { mapDatabaseError } from '../dbErrors.ts';
 import { getCameraDirection, resolveEventTypeForDirection } from '../anpr/direction.ts';
 import { hasValidStateCode, validateIndianPlate } from '../anpr/plate.ts';
+import { computeLiveLocationMetrics } from '../liveMetrics.ts';
 
 export const cctvEventsRouter = Router();
 
@@ -257,6 +258,34 @@ cctvEventsRouter.get('/latest', async (req: AuthRequest, res) => {
   } catch (error) {
     console.error('[CCTV Events API] Latest failed:', error);
     res.status(500).json({ error: 'Unable to load recent CCTV events.' });
+  }
+});
+
+/**
+ * GET /api/cctv-events/slot-capacity?locationId=N
+ * Live per-facility metrics shared by the Manager and Admin dashboards:
+ * total_capacity from parking_settings, occupied from confirmed ANPR ENTRY/EXIT
+ * events and active sessions, reserved from active confirmed bookings, plus
+ * available, remaining, full and anprReads. Scoped to assigned locations only.
+ */
+cctvEventsRouter.get('/slot-capacity', async (req: AuthRequest, res) => {
+  try {
+    const globalScope = req.effectiveRole === 'super_admin' || req.profile?.role === 'super_admin';
+    const locationIds = managerLocationIds(req);
+    const requested = req.query.locationId ? parseId(String(req.query.locationId)) : null;
+    const locationId = requested ?? locationIds[0] ?? null;
+    if (!locationId) {
+      return res.status(400).json({ error: 'locationId is required.' });
+    }
+    if (!globalScope && !locationIds.includes(locationId)) {
+      return res.status(403).json({ error: 'Access denied for unassigned parking facility.' });
+    }
+
+    const metrics = await computeLiveLocationMetrics(locationId);
+    res.json(metrics);
+  } catch (error) {
+    console.error('[CCTV Events API] Slot capacity failed:', error);
+    res.status(500).json({ error: 'Unable to load slot capacity.' });
   }
 });
 

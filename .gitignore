@@ -2,7 +2,9 @@
 .env.*
 .slotix-session-secret
 .venv/
+.venv-anpr/
 node_modules/
+_ref_alpr_legacy/
 .skills/
 uploads/
 tools/

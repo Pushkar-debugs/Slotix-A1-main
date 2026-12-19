@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 
@@ -19,8 +20,8 @@ interface GlassDateRangePickerProps {
   className?: string;
 }
 
-const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
-const MONTHS = [
+export const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+export const MONTHS = [
   'January',
   'February',
   'March',
@@ -41,7 +42,7 @@ export function toDateInput(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-function parseDateInput(value: string): Date | null {
+export function parseDateInput(value: string): Date | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const [y, m, d] = value.split('-').map(Number);
   const date = new Date(y, m - 1, d);
@@ -62,15 +63,15 @@ export function formatDateLabel(value: string): string {
   return `${pad(date.getDate())} ${month} ${date.getFullYear()}`;
 }
 
-function startOfMonth(date: Date): Date {
+export function startOfMonth(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), 1);
 }
 
-function addMonths(date: Date, delta: number): Date {
+export function addMonths(date: Date, delta: number): Date {
   return new Date(date.getFullYear(), date.getMonth() + delta, 1);
 }
 
-interface CalendarCell {
+export interface CalendarCell {
   key: string;
   date: Date;
   iso: string;
@@ -79,7 +80,7 @@ interface CalendarCell {
   isToday: boolean;
 }
 
-function buildMonthCells(cursor: Date, todayIso: string): CalendarCell[] {
+export function buildMonthCells(cursor: Date, todayIso: string): CalendarCell[] {
   const first = startOfMonth(cursor);
   const gridStart = new Date(first);
   gridStart.setDate(first.getDate() - first.getDay());
@@ -100,10 +101,34 @@ function buildMonthCells(cursor: Date, todayIso: string): CalendarCell[] {
   return cells;
 }
 
+export function getViewportPosition(
+  trigger: DOMRect,
+  panelWidth: number,
+  panelHeight: number,
+) {
+  const margin = 8;
+  const gap = 6;
+  const width = Math.max(panelWidth, Math.min(trigger.width, window.innerWidth - margin * 2));
+  const spaceBelow = window.innerHeight - trigger.bottom;
+  const spaceAbove = trigger.top;
+  const above = spaceBelow < panelHeight + gap && spaceAbove > spaceBelow;
+  const left = Math.max(
+    margin,
+    Math.min(trigger.left, window.innerWidth - width - margin),
+  );
+  const top = above
+    ? Math.max(margin, trigger.top - panelHeight - gap)
+    : Math.min(
+        Math.max(margin, window.innerHeight - panelHeight - margin),
+        trigger.bottom + gap,
+      );
+  return { left, top, width, above };
+}
+
 /**
  * Dark glassmorphism date-range control. Shows compact From/To trigger pills
- * and expands an inline calendar inside the parent container, so it never
- * overlays modal actions.
+ * and opens a calendar in a portal with smart upward/downward placement, so it
+ * never clips inside modals or overlaps action buttons.
  */
 export function GlassDateRangePicker({
   value,
@@ -121,7 +146,15 @@ export function GlassDateRangePicker({
     const anchor = parseDateInput(value.from) ?? parseDateInput(value.to) ?? today;
     return startOfMonth(anchor);
   });
+  const [pos, setPos] = useState({ left: 0, top: 0, width: 330, above: false });
   const rootRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  const place = useCallback(() => {
+    const rect = rootRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setPos(getViewportPosition(rect, 336, 380));
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -131,11 +164,22 @@ export function GlassDateRangePicker({
 
   useEffect(() => {
     if (!open) return;
+    place();
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+    return () => {
+      window.removeEventListener('scroll', place, true);
+      window.removeEventListener('resize', place);
+    };
+  }, [open, place]);
+
+  useEffect(() => {
+    if (!open) return;
     const onPointerDown = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setOpen(false);
-        setSelecting(null);
-      }
+      const target = event.target as Node;
+      if (rootRef.current?.contains(target) || panelRef.current?.contains(target)) return;
+      setOpen(false);
+      setSelecting(null);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -205,6 +249,146 @@ export function GlassDateRangePicker({
   const idleTrigger =
     'border-white/[0.08] bg-[#090A0D]/80 text-[#94a3b8] hover:border-[#E07A5F]/40 hover:text-[#f8fafc]';
 
+  const calendarPanel = (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          ref={panelRef}
+          key="glass-date-calendar"
+          data-glass-layer="true"
+          initial={reducedMotion ? false : { opacity: 0, y: pos.above ? 6 : -6, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: pos.above ? 6 : -6, scale: 0.98 }}
+          transition={{ duration: reducedMotion ? 0 : 0.16, ease: [0.22, 1, 0.36, 1] }}
+          role="dialog"
+          aria-label="Choose a date range"
+          className="fixed z-50 overflow-hidden rounded-2xl border border-[#E07A5F]/25 bg-[#0D0F14]/92 p-3.5 text-[#f8fafc] shadow-[0_24px_60px_rgba(0,0,0,0.68)] backdrop-blur-xl"
+          style={{
+            left: pos.left,
+            top: pos.top,
+            width: pos.width,
+            transformOrigin: pos.above ? 'bottom center' : 'top center',
+          }}
+        >
+          <div
+            className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/25 to-transparent"
+            aria-hidden="true"
+          />
+
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setCursor((c) => addMonths(c, -1))}
+                aria-label="Previous month"
+                className="grid h-7 w-7 place-items-center rounded-lg border border-[#E07A5F]/20 bg-[#13151b]/80 text-[#F28C6B] transition-colors hover:border-[#E07A5F]/50 hover:bg-[#E07A5F]/15 cursor-pointer"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCursor((c) => addMonths(c, 1))}
+                aria-label="Next month"
+                className="grid h-7 w-7 place-items-center rounded-lg border border-[#E07A5F]/20 bg-[#13151b]/80 text-[#F28C6B] transition-colors hover:border-[#E07A5F]/50 hover:bg-[#E07A5F]/15 cursor-pointer"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="text-[12px] font-semibold tracking-wide text-[#f8fafc]">
+              {monthLabel}
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={clearRange}
+                className="rounded-lg px-2 py-1 text-[10.5px] font-semibold text-[#94a3b8] transition-colors hover:bg-white/[0.05] hover:text-[#f8fafc] cursor-pointer"
+              >
+                Clear
+              </button>
+              <span className="h-3 w-px bg-white/10" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={selectToday}
+                className="rounded-lg px-2 py-1 text-[10.5px] font-semibold text-[#F28C6B] transition-colors hover:bg-[#E07A5F]/15 cursor-pointer"
+              >
+                Today
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-2.5 grid grid-cols-7 gap-1">
+            {WEEKDAYS.map((day) => (
+              <div
+                key={day}
+                className="grid h-6 place-items-center text-[9.5px] font-semibold uppercase tracking-wider text-[#64748b]"
+              >
+                {day}
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-0.5 grid grid-cols-7 gap-1">
+            {cells.map((cell) => {
+              const isStart = cell.iso === anchorFrom && (hasFrom || hasTo);
+              const isEnd = cell.iso === anchorTo && (hasFrom || hasTo) && anchorFrom !== anchorTo;
+              const isEndpoint = isStart || isEnd;
+              const isBetween =
+                hasFrom &&
+                hasTo &&
+                value.from !== value.to &&
+                cell.iso > value.from &&
+                cell.iso < value.to;
+
+              return (
+                <button
+                  key={cell.key}
+                  type="button"
+                  onClick={() => pickDate(cell.iso)}
+                  aria-label={`${cell.day} ${MONTHS[cell.date.getMonth()]} ${cell.date.getFullYear()}`}
+                  aria-pressed={Boolean(isEndpoint || isBetween)}
+                  className={`relative h-8 w-full rounded-lg text-[11px] tabular-nums transition-colors cursor-pointer ${
+                    isEndpoint
+                      ? 'bg-gradient-to-r from-[#E07A5F] to-[#F28C6B] font-semibold text-[#090A0D] shadow-[0_4px_14px_-4px_rgba(224,122,95,0.7)]'
+                      : isBetween
+                        ? 'bg-[#E07A5F]/15 font-medium text-[#F4D5CC]'
+                        : 'font-medium text-[#cbd5e1] hover:bg-white/[0.06] hover:text-[#f8fafc]'
+                  } ${cell.inMonth ? '' : 'opacity-35'} ${
+                    cell.isToday && !isEndpoint ? 'ring-1 ring-[#E07A5F]/70 ring-inset' : ''
+                  }`}
+                >
+                  {cell.day}
+                  {cell.isToday && !isEndpoint && (
+                    <span
+                      className="pointer-events-none absolute bottom-1 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-[#F28C6B]"
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2 text-[10px] text-[#64748b]">
+            <span>
+              {value.from
+                ? value.to
+                  ? `${formatDateLabel(value.from)} → ${formatDateLabel(value.to)}`
+                  : `${formatDateLabel(value.from)} → pick end date`
+                : 'Pick a start date'}
+            </span>
+            {open && (
+              <span className="text-[#F28C6B]/80">
+                {selecting ? (selecting === 'to' ? 'Picking end' : 'Picking start') : 'Range set'}
+              </span>
+            )}
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+
   return (
     <div ref={rootRef} className={`relative ${className}`}>
       <div className="grid grid-cols-2 gap-2.5">
@@ -252,135 +436,7 @@ export function GlassDateRangePicker({
         </div>
       </div>
 
-      <AnimatePresence initial={false}>
-        {open && (
-          <motion.div
-            key="glass-date-calendar"
-            initial={reducedMotion ? false : { opacity: 0, y: -6, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.98 }}
-            transition={{ duration: reducedMotion ? 0 : 0.16, ease: [0.22, 1, 0.36, 1] }}
-            role="dialog"
-            aria-label="Choose a date range"
-            className="relative mt-2.5 overflow-hidden rounded-2xl border border-[#E07A5F]/25 bg-[#0D0F14]/90 p-3.5 text-[#f8fafc] shadow-[0_24px_60px_rgba(0,0,0,0.65)] backdrop-blur-xl"
-          >
-            <div
-              className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/25 to-transparent"
-              aria-hidden="true"
-            />
-
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setCursor((c) => addMonths(c, -1))}
-                  aria-label="Previous month"
-                  className="grid h-7 w-7 place-items-center rounded-lg border border-[#E07A5F]/20 bg-[#13151b]/80 text-[#F28C6B] transition-colors hover:border-[#E07A5F]/50 hover:bg-[#E07A5F]/15 cursor-pointer"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCursor((c) => addMonths(c, 1))}
-                  aria-label="Next month"
-                  className="grid h-7 w-7 place-items-center rounded-lg border border-[#E07A5F]/20 bg-[#13151b]/80 text-[#F28C6B] transition-colors hover:border-[#E07A5F]/50 hover:bg-[#E07A5F]/15 cursor-pointer"
-                >
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-
-              <div className="text-[12px] font-semibold tracking-wide text-[#f8fafc]">
-                {monthLabel}
-              </div>
-
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={clearRange}
-                  className="rounded-lg px-2 py-1 text-[10.5px] font-semibold text-[#94a3b8] transition-colors hover:bg-white/[0.05] hover:text-[#f8fafc] cursor-pointer"
-                >
-                  Clear
-                </button>
-                <span className="h-3 w-px bg-white/10" aria-hidden="true" />
-                <button
-                  type="button"
-                  onClick={selectToday}
-                  className="rounded-lg px-2 py-1 text-[10.5px] font-semibold text-[#F28C6B] transition-colors hover:bg-[#E07A5F]/15 cursor-pointer"
-                >
-                  Today
-                </button>
-              </div>
-            </div>
-
-            <div className="mt-2.5 grid grid-cols-7 gap-1">
-              {WEEKDAYS.map((day) => (
-                <div
-                  key={day}
-                  className="grid h-6 place-items-center text-[9.5px] font-semibold uppercase tracking-wider text-[#64748b]"
-                >
-                  {day}
-                </div>
-              ))}
-            </div>
-
-            <div className="mt-0.5 grid grid-cols-7 gap-1">
-              {cells.map((cell) => {
-                const isStart = cell.iso === anchorFrom && (hasFrom || hasTo);
-                const isEnd = cell.iso === anchorTo && (hasFrom || hasTo) && anchorFrom !== anchorTo;
-                const isEndpoint = isStart || isEnd;
-                const isBetween =
-                  hasFrom &&
-                  hasTo &&
-                  value.from !== value.to &&
-                  cell.iso > value.from &&
-                  cell.iso < value.to;
-
-                return (
-                  <button
-                    key={cell.key}
-                    type="button"
-                    onClick={() => pickDate(cell.iso)}
-                    aria-label={`${cell.day} ${MONTHS[cell.date.getMonth()]} ${cell.date.getFullYear()}`}
-                    aria-pressed={Boolean(isEndpoint || isBetween)}
-                    className={`relative h-8 w-full rounded-lg text-[11px] tabular-nums transition-colors cursor-pointer ${
-                      isEndpoint
-                        ? 'bg-gradient-to-r from-[#E07A5F] to-[#F28C6B] font-semibold text-[#090A0D] shadow-[0_4px_14px_-4px_rgba(224,122,95,0.7)]'
-                        : isBetween
-                          ? 'bg-[#E07A5F]/15 font-medium text-[#F4D5CC]'
-                          : 'font-medium text-[#cbd5e1] hover:bg-white/[0.06] hover:text-[#f8fafc]'
-                    } ${cell.inMonth ? '' : 'opacity-35'} ${
-                      cell.isToday && !isEndpoint ? 'ring-1 ring-[#E07A5F]/70 ring-inset' : ''
-                    }`}
-                  >
-                    {cell.day}
-                    {cell.isToday && !isEndpoint && (
-                      <span
-                        className="pointer-events-none absolute bottom-1 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-[#F28C6B]"
-                        aria-hidden="true"
-                      />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2 text-[10px] text-[#64748b]">
-              <span>
-                {value.from
-                  ? value.to
-                    ? `${formatDateLabel(value.from)} → ${formatDateLabel(value.to)}`
-                    : `${formatDateLabel(value.from)} → pick end date`
-                  : 'Pick a start date'}
-              </span>
-              {open && (
-                <span className="text-[#F28C6B]/80">
-                  {selecting ? (selecting === 'to' ? 'Picking end' : 'Picking start') : 'Range set'}
-                </span>
-              )}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {typeof document !== 'undefined' ? createPortal(calendarPanel, document.body) : null}
     </div>
   );
 }

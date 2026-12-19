@@ -49,6 +49,7 @@ import { DashboardHeroArt } from './DashboardHeroArt';
 import { PaymentRecord, SupportReport } from '../../types/slotix';
 import { formatCurrency, formatCurrencyCompact, formatDateTime } from '../../utils/format';
 import { StaggerView } from '../../components/StaggerView';
+import type { LiveLocationMetrics } from '../../hooks/useLiveLocationMetrics';
 
 export interface AdminKpis {
   totalUsers: number;
@@ -107,6 +108,11 @@ interface AdminDashboardPanelsProps {
   feedback: Array<{ id: number; rating: number; createdAt: string; locationName?: string }>;
   finance: AdminFinanceSnapshot;
   transactions: PaymentRecord[];
+  /** Facilities within this admin's scope, for the live KPI selector. */
+  locations?: Array<{ id: number; code?: string; name: string }>;
+  selectedLocationId?: number | null;
+  onSelectLocation?: (locationId: number) => void;
+  liveMetrics?: LiveLocationMetrics | null;
   onSelectSection: (
     section: 'users' | 'managers' | 'finance' | 'support' | 'categories' | 'settings'
   ) => void;
@@ -124,12 +130,42 @@ export function AdminDashboardPanels({
   feedback,
   finance,
   transactions,
+  locations,
+  selectedLocationId,
+  onSelectLocation,
+  liveMetrics,
   onSelectSection,
 }: AdminDashboardPanelsProps) {
   const utilizationPercent =
     kpis.totalSlots > 0
       ? Math.round(((kpis.totalSlots - kpis.availableSlots) / kpis.totalSlots) * 100)
       : 0;
+  // Live metrics for the selected facility only. Fall back to the page-load
+  // snapshot until the first live response arrives.
+  const live =
+    liveMetrics && (selectedLocationId == null || liveMetrics.locationId === selectedLocationId)
+      ? liveMetrics
+      : null;
+  // Until live metrics arrive, only fall back to the page-load snapshot when it
+  // describes one facility. With several facilities, show zeros instead of
+  // mixed counts from other locations.
+  const fallbackToSummary = selectedLocationId == null || (locations?.length ?? 0) <= 1;
+  const liveTotal = live ? live.totalCapacity : fallbackToSummary ? kpis.totalSlots : 0;
+  const fallbackOccupied = Math.max(0, kpis.totalSlots - kpis.availableSlots);
+  const liveOccupied = live
+    ? live.occupied
+    : fallbackToSummary
+      ? Math.min(liveTotal, fallbackOccupied)
+      : 0;
+  const liveAvailable = live
+    ? live.available
+    : fallbackToSummary
+      ? Math.max(0, Math.min(liveTotal, kpis.availableSlots))
+      : 0;
+  const liveReserved = live ? live.reserved : 0;
+  const liveAnprReads = live ? live.anprReads : 0;
+  const livePercent = (value: number) =>
+    liveTotal > 0 ? Math.max(0, Math.min(100, (value / liveTotal) * 100)) : 0;
 
   const revenueSeries = React.useMemo(() => {
     const days: Array<{ key: string; label: string; Revenue: number; Payments: number }> = [];
@@ -402,6 +438,74 @@ export function AdminDashboardPanels({
           progress={pendingShare}
         />
       </div>
+
+      {/* Live facility KPIs — shared API source of truth, scoped to the selected facility */}
+      <PanelCard
+        title="Live facility KPIs"
+        subtitle="Live ANPR ENTRY/EXIT counts for the selected facility · updates without a reload"
+        icon={Activity}
+        action={
+          locations && locations.length > 0 && onSelectLocation ? (
+            <label className="flex items-center gap-2 text-[11px] text-[#94a3b8]">
+              <span className="hidden sm:inline">Facility</span>
+              <select
+                value={selectedLocationId ?? ''}
+                onChange={(event) => {
+                  const nextId = Number(event.target.value);
+                  if (Number.isInteger(nextId) && nextId > 0) onSelectLocation(nextId);
+                }}
+                className="rounded-lg border border-[#2e323c] bg-[#13151b] px-2.5 py-1.5 text-xs text-[#f8fafc]"
+              >
+                {locations.map((location) => (
+                  <option key={location.id} value={location.id}>
+                    {location.code ? `${location.code} — ${location.name}` : location.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : undefined
+        }
+      >
+        <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          <MiniStat
+            label="Occupied"
+            value={liveOccupied}
+            tone="rose"
+            hint={`of ${liveTotal} slots`}
+            icon={Car}
+            progress={livePercent(liveOccupied)}
+          />
+          <MiniStat
+            label="Available"
+            value={liveAvailable}
+            tone="accent"
+            hint={live && live.full ? 'FULL' : 'ready to book'}
+            icon={Activity}
+            progress={livePercent(liveAvailable)}
+          />
+          <MiniStat
+            label="Reserved"
+            value={liveReserved}
+            tone="accent"
+            hint="active bookings"
+            icon={Clock}
+            progress={livePercent(liveReserved)}
+          />
+          <MiniStat
+            label="ANPR reads"
+            value={liveAnprReads}
+            tone={liveAnprReads > 0 ? 'accent' : 'default'}
+            hint="live plate reads"
+            icon={Camera}
+            visual={
+              <EqualizerBars
+                values={[liveOccupied, liveAvailable, liveReserved, liveAnprReads]}
+                className="h-5"
+              />
+            }
+          />
+        </div>
+      </PanelCard>
 
       {/* Pending payments */}
       <div className="grid gap-4 lg:grid-cols-3">

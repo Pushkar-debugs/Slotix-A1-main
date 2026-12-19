@@ -59,6 +59,7 @@ import {
   type PlateQueryState,
 } from '../../lib/plateDetections';
 import { CameraLivePreview } from './CameraLivePreview';
+import { useLiveLocationMetrics } from '../../hooks/useLiveLocationMetrics';
 import { RoiPlateStrip, type RoiDetection } from './RoiPlateStrip';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { useAuth } from '../../context/AuthContext';
@@ -325,21 +326,28 @@ function PlateBulkDeleteControl({
   );
 }
 
-/** IN (entry) / OUT (exit) badge for one ANPR event. */
+/** ENTRY (IN) / EXIT (OUT) badge for one ANPR event. */
 function eventDirectionLabel(eventType?: string | null): { label: string; className: string } {
   if (eventType === 'vehicle_entry') {
     return {
-      label: 'IN',
-      className: 'border-[#e07a5f]/30 bg-[#e07a5f]/10 text-[#f28c6b]',
+      label: 'ENTRY',
+      className: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
     };
   }
   if (eventType === 'vehicle_exit') {
     return {
-      label: 'OUT',
+      label: 'EXIT',
       className: 'border-rose-500/30 bg-rose-500/10 text-rose-300',
     };
   }
   return { label: 'READ', className: 'border-[#2e323c] bg-[#1a1e28] text-[#94a3b8]' };
+}
+
+/** ENTRY / EXIT badge for a camera direction ('both' is a plain plate read). */
+function cameraDirectionLabel(direction?: string | null): { label: string; className: string } {
+  if (direction === 'entry') return eventDirectionLabel('vehicle_entry');
+  if (direction === 'exit') return eventDirectionLabel('vehicle_exit');
+  return eventDirectionLabel(null);
 }
 
 /** Plain-language connection state for one camera. */
@@ -497,6 +505,14 @@ export function ManagerWorkspace({
   }, [pausedCameraIds]);
   const [realCctvEvents, setCctvEvents] = useState<CctvEventRecord[]>([]);
   const [realCctvTotal, setCctvTotal] = useState(0);
+  // Live per-facility metrics (shared API source of truth) for the KPI cards and
+  // the AI & CCTV summary bar. Updates by realtime, telemetry events, and polling.
+  const liveMetricsEnabled =
+    !demoMode && Boolean(selectedLocId) && (section === 'dashboard' || section === 'cctv');
+  const { metrics: slotCapacity } = useLiveLocationMetrics(
+    liveMetricsEnabled ? selectedLocId : null,
+    { enabled: liveMetricsEnabled }
+  );
   const cctvEvents = demoMode ? DEMO_MANAGER_CCTV_EVENTS : realCctvEvents;
   const cctvTotal = demoMode ? DEMO_MANAGER_CCTV_EVENTS.length : realCctvTotal;
   const [workerCameras, setWorkerCameras] = useState<Record<number, WorkerCameraStatus>>({});
@@ -1333,7 +1349,7 @@ export function ManagerWorkspace({
   // when the detail drawer is closed. Built from the 2-second poll.
   const latestPlateByCamera = new Map<
     number,
-    { plate: string; at: string; fresh: boolean }
+    { plate: string; at: string; fresh: boolean; eventType?: string | null }
   >();
   for (const event of cctvEvents) {
     const cameraId = Number(event.sourceCameraId);
@@ -1343,6 +1359,7 @@ export function ManagerWorkspace({
       plate: event.plateText,
       at: event.eventTimestamp,
       fresh: Date.now() - new Date(event.eventTimestamp).getTime() < 30_000,
+      eventType: event.eventType,
     });
   }
 
@@ -1431,6 +1448,8 @@ export function ManagerWorkspace({
             analytics={analyticsSnapshot}
             camerasCount={cameras.length}
             liveEvents={cctvEvents}
+            selectedLocationId={selectedLocId}
+            liveMetrics={slotCapacity}
             onSelectSection={(next) => onSelectSection?.(next)}
           />
         )}
@@ -1441,6 +1460,28 @@ export function ManagerWorkspace({
         )}
         {section === 'cctv' && (!loading || cameras.length > 0 || cctvEvents.length > 0) && (
           <div className="space-y-5">
+            {/* Live slot summary for the active facility only. */}
+            {!demoMode && slotCapacity && slotCapacity.locationId === selectedLocId && (
+              <div className="rounded-xl border border-[#262932] bg-[#13151b] px-4 py-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[#94a3b8]">Total Slots</span>
+                  <span className="font-mono font-bold text-white">{slotCapacity.totalCapacity}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[#94a3b8]">Occupied</span>
+                  <span className="font-mono font-bold text-[#f28c6b]">{slotCapacity.occupied}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[#94a3b8]">Remaining</span>
+                  <span className="font-mono font-bold text-emerald-300">{slotCapacity.remaining}</span>
+                </div>
+                {slotCapacity.full && (
+                  <span className="rounded border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rose-300">
+                    FULL
+                  </span>
+                )}
+              </div>
+            )}
             {/* Camera List + CRUD */}
             <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(340px,0.6fr)] xl:items-start">
               {/* Camera List */}
@@ -1666,8 +1707,8 @@ export function ManagerWorkspace({
                           className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-xs text-[#f8fafc]"
                         >
                           <option value="both">Both (plate read only)</option>
-                          <option value="entry">Entry camera — opens sessions</option>
-                          <option value="exit">Exit camera — closes sessions</option>
+                          <option value="entry">IN — Entry camera (opens sessions)</option>
+                          <option value="exit">OUT — Exit camera (closes sessions)</option>
                         </select>
                         <p className="text-[10px] text-[#64748b]">
                           Automatic entry/exit requires a single-direction camera. A bidirectional
@@ -1752,9 +1793,19 @@ export function ManagerWorkspace({
                                   />
                                 );
                               })()}
-                              <span className="rounded border border-[#2e323c] bg-[#13151b] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[#94a3b8]">
-                                {cam.direction || 'both'}
-                              </span>
+                              {(() => {
+                                const lastPlate = latestPlateByCamera.get(cam.id);
+                                const dir = lastPlate?.eventType
+                                  ? eventDirectionLabel(lastPlate.eventType)
+                                  : cameraDirectionLabel(cam.direction);
+                                return (
+                                  <span
+                                    className={`rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${dir.className}`}
+                                  >
+                                    {dir.label}
+                                  </span>
+                                );
+                              })()}
                             </div>
                             <div className="font-mono text-[10px] text-[#64748b] mt-0.5 truncate">
                               {cam.sourceType === 'video'
