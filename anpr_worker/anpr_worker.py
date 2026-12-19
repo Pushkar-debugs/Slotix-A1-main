@@ -64,7 +64,6 @@ import shutil
 import signal
 import socket
 import sys
-import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -189,25 +188,6 @@ WORKER_STOP_TIMEOUT_SECONDS = max(2.0, env_float("ANPR_WORKER_STOP_TIMEOUT", 8.0
 # Retry a paused or starting stream often, so it starts scanning as soon as the
 # phone app accepts the connection.
 RECONNECT_SECONDS = max(1.0, env_float("ANPR_RECONNECT_SECONDS", 3.0))
-# Remote Storage video scan queue.
-QUEUE_ENABLED = env_str("ANPR_REMOTE_QUEUE_ENABLED", "true").lower() not in (
-    "0",
-    "false",
-    "no",
-    "off",
-)
-QUEUE_IDLE_SECONDS = max(0.5, env_float("ANPR_QUEUE_IDLE_SECONDS", 2.0))
-QUEUE_ERROR_BACKOFF_MAX = max(2.0, env_float("ANPR_QUEUE_ERROR_BACKOFF_SECONDS", 15.0))
-QUEUE_DOWNLOAD_TIMEOUT = max(30.0, env_float("ANPR_QUEUE_DOWNLOAD_TIMEOUT_SECONDS", 300.0))
-QUEUE_WORKER_ID = env_str("ANPR_WORKER_ID", f"local-worker-{os.getpid()}")
-QUEUE_CLEANUP_STORAGE = env_str("ANPR_CLEANUP_STORAGE", "false").lower() in (
-    "1",
-    "true",
-    "yes",
-)
-UPLOAD_BUCKET = env_str("ANPR_UPLOAD_BUCKET", "anpr-uploads")
-SUPABASE_URL = env_str("SUPABASE_URL", "").rstrip("/")
-SUPABASE_SERVICE_ROLE_KEY = env_str("SUPABASE_SERVICE_ROLE_KEY", "")
 
 STATE_CODES = {
     "AN", "AP", "AR", "AS", "BR", "CG", "CH", "DD", "DL", "DN", "GA", "GJ",
@@ -763,8 +743,6 @@ class CameraConfig:
     enabled: bool
     updated_at: str = ""
     direction: str = "both"
-    location_id: int = 0
-    remote_managed: bool = False
 
     def signature(self) -> tuple:
         """Everything that decides which stream this camera worker must read."""
@@ -777,8 +755,6 @@ class CameraConfig:
             self.enabled,
             str(self.updated_at or ""),
             self.direction,
-            self.location_id,
-            self.remote_managed,
         )
 
     def source_label(self) -> str:
@@ -1021,7 +997,7 @@ class CameraWorker(threading.Thread):
     def _post_scan(self, plate: str, confidence: float, crop: Optional[np.ndarray],
                    frame: Optional[np.ndarray], raw_text: str) -> tuple:
         """Post one scan and return (accepted, backend eventType or '')."""
-        payload: Dict[str, Any] = {
+        payload = {
             "cameraId": self.camera.id,
             "plate": plate,
             "confidence": round(float(confidence), 4),
@@ -1031,15 +1007,6 @@ class CameraWorker(threading.Thread):
             "cropImage": encode_jpeg(crop) if crop is not None else None,
             "frameImage": encode_jpeg(frame, 70) if frame is not None else None,
         }
-        # Queued video jobs carry an explicit IN/OUT direction; live cameras keep
-        # their own configured direction.
-        camera_direction = (self.camera.direction or "").strip().lower()
-        if camera_direction == "entry":
-            payload["direction"] = "IN"
-        elif camera_direction == "exit":
-            payload["direction"] = "OUT"
-        if self.camera.location_id:
-            payload["locationId"] = self.camera.location_id
         for attempt in (1, 2):
             try:
                 response = HTTP.post(f"{API_URL}/api/anpr/worker/scans", json=payload, timeout=15)
@@ -1534,239 +1501,6 @@ class CameraWorker(threading.Thread):
 
 
 # ---------------------------------------------------------------------------
-# Remote Storage scan queue
-# ---------------------------------------------------------------------------
-
-def _queue_headers(session: requests.Session) -> None:
-    if WORKER_TOKEN:
-        session.headers.update(
-            {
-                "X-ANPR-Worker-Token": WORKER_TOKEN,
-                "X-ANPR-Worker-Id": QUEUE_WORKER_ID,
-            }
-        )
-
-
-def _job_extension(job: Dict[str, Any]) -> str:
-    raw = str(job.get("storagePath") or job.get("originalName") or "")
-    ext = os.path.splitext(raw)[1].lower()
-    return ext if ext in VIDEO_EXTENSIONS else ".mp4"
-
-
-def download_job_video(job: Dict[str, Any], session: requests.Session) -> str:
-    """Stream one private Storage object to a temp file and return its path."""
-    url = str(job.get("downloadUrl") or "").strip()
-    headers: Dict[str, str] = {}
-    if not url:
-        storage_path = str(job.get("storagePath") or "").lstrip("/")
-        if not (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY and storage_path):
-            raise RuntimeError("Job has no download URL and Supabase Storage is not configured")
-        bucket = str(job.get("bucket") or UPLOAD_BUCKET)
-        url = f"{SUPABASE_URL}/storage/v1/object/{quote(bucket, safe='')}/{quote(storage_path, safe='/')}"
-        headers = {
-            "apikey": SUPABASE_SERVICE_ROLE_KEY,
-            "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
-        }
-
-    fd, temp_path = tempfile.mkstemp(prefix="slotix-video-job-", suffix=_job_extension(job))
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            with session.get(
-                url,
-                headers=headers,
-                stream=True,
-                timeout=(20, QUEUE_DOWNLOAD_TIMEOUT),
-            ) as response:
-                if response.status_code != 200:
-                    raise RuntimeError(
-                        f"video download failed HTTP {response.status_code}: "
-                        f"{response.text[:200]}"
-                    )
-                for chunk in response.iter_content(chunk_size=1024 * 1024):
-                    if chunk:
-                        handle.write(chunk)
-        if os.path.getsize(temp_path) <= 0:
-            raise RuntimeError("downloaded video is empty")
-        return temp_path
-    except Exception:
-        try:
-            os.unlink(temp_path)
-        except OSError:
-            pass
-        raise
-
-
-def scan_video_file(temp_path: str, alpr: ALPR, job: Dict[str, Any]) -> tuple:
-    """Run the legacy detector + 4-variant OCR + consensus pipeline on one file."""
-    direction = str(job.get("direction") or "IN").strip().upper()
-    if direction not in ("IN", "OUT"):
-        direction = "IN"
-    camera_id = int(job.get("cameraId") or 0)
-    location_id = int(job.get("locationId") or 0)
-    camera = CameraConfig(
-        id=camera_id,
-        name=str(job.get("cameraName") or f"Camera {camera_id}"),
-        source_type="video",
-        rtsp_url="",
-        video_path=temp_path,
-        username="",
-        password="",
-        zone="",
-        enabled=True,
-        direction="entry" if direction == "IN" else "exit",
-        location_id=location_id,
-    )
-    worker = CameraWorker(camera, alpr, threading.Event())
-    cap = worker._open()
-    if cap is None:
-        raise RuntimeError(worker.state.last_error or "video file cannot be opened")
-
-    frames = 0
-    stride_index = 0
-    try:
-        while True:
-            ok, frame = cap.read()
-            if not ok or frame is None:
-                break
-            frames += 1
-            stride_index += 1
-            if FRAME_STRIDE <= 1 or stride_index % FRAME_STRIDE == 0:
-                worker._process(frame)
-        # Flush the remaining plate-vote windows at the end of the clip.
-        worker._flush_votes(force=True)
-    finally:
-        try:
-            cap.release()
-        except Exception:
-            pass
-
-    state = worker.state
-    rejected = (
-        state.rejected_low_confidence + state.rejected_invalid_plate + state.rejected_blurry
-    )
-    summary = {
-        "framesScanned": frames,
-        "detections": state.detections,
-        "accepted": state.accepted,
-        "rejected": rejected,
-        "rejectedLowConfidence": state.rejected_low_confidence,
-        "rejectedInvalidPlate": state.rejected_invalid_plate,
-        "rejectedBlurry": state.rejected_blurry,
-        "duplicates": state.duplicates,
-    }
-    return summary, state
-
-
-def complete_remote_job(
-    session: requests.Session,
-    job_id: int,
-    status: str,
-    summary: Optional[Dict[str, Any]] = None,
-    error_message: str = "",
-) -> None:
-    payload: Dict[str, Any] = {
-        "status": status,
-        "summary": summary or {},
-        "errorMessage": error_message[:1000],
-        "cleanupStorage": QUEUE_CLEANUP_STORAGE,
-    }
-    last_error: Optional[Exception] = None
-    for attempt in (1, 2, 3):
-        try:
-            response = session.post(
-                f"{API_URL}/api/anpr/worker/jobs/{job_id}/complete",
-                json=payload,
-                timeout=20,
-            )
-            if response.status_code in (200, 201, 409):
-                return
-            raise RuntimeError(
-                f"complete failed HTTP {response.status_code}: {response.text[:200]}"
-            )
-        except Exception as exc:
-            last_error = exc
-            if attempt < 3:
-                time.sleep(1.5 * attempt)
-    raise RuntimeError(f"could not mark job {job_id} complete: {last_error}")
-
-
-def process_remote_job(job: Dict[str, Any], alpr: ALPR, session: requests.Session) -> None:
-    job_id = int(job.get("id") or 0)
-    if job_id <= 0:
-        raise RuntimeError("claimed job has no id")
-    temp_path: Optional[str] = None
-    direction = str(job.get("direction") or "IN").strip().upper()
-    log(
-        f"[QUEUE] claimed job {job_id} | camera {job.get('cameraId')} | "
-        f"location {job.get('locationId')} | direction {direction} | "
-        f"{job.get('storagePath')}"
-    )
-    try:
-        temp_path = download_job_video(job, session)
-        log(
-            f"[QUEUE] job {job_id} downloaded "
-            f"({os.path.getsize(temp_path) / (1024 * 1024):.2f} MB); scanning"
-        )
-        summary, _state = scan_video_file(temp_path, alpr, job)
-        complete_remote_job(session, job_id, "completed", summary=summary)
-        log(
-            f"[QUEUE] job {job_id} completed | frames={summary.get('framesScanned', 0)} "
-            f"detections={summary.get('detections', 0)} "
-            f"accepted={summary.get('accepted', 0)} "
-            f"duplicates={summary.get('duplicates', 0)}"
-        )
-    except Exception as exc:
-        message = str(exc) or exc.__class__.__name__
-        log(f"[QUEUE] job {job_id} failed: {message}")
-        try:
-            complete_remote_job(session, job_id, "failed", error_message=message)
-        except Exception as complete_exc:
-            log(f"[QUEUE] job {job_id} could not report failure: {complete_exc}")
-    finally:
-        if temp_path:
-            try:
-                os.unlink(temp_path)
-            except OSError:
-                pass
-
-
-def remote_queue_loop(alpr: ALPR, stop_event: threading.Event) -> None:
-    """Poll the deployed backend for queued Storage videos while cameras run."""
-    session = requests.Session()
-    _queue_headers(session)
-    backoff = 2.0
-    log(
-        f"[QUEUE] remote video queue polling enabled | idle={QUEUE_IDLE_SECONDS:.1f}s "
-        f"| worker={QUEUE_WORKER_ID}"
-    )
-    while not stop_event.is_set():
-        try:
-            response = session.get(f"{API_URL}/api/anpr/worker/jobs/next", timeout=20)
-            if response.status_code == 204:
-                job = None
-            elif response.status_code == 200:
-                job = (response.json() or {}).get("job")
-            else:
-                raise RuntimeError(
-                    f"jobs/next HTTP {response.status_code}: {response.text[:200]}"
-                )
-            backoff = 2.0
-            if not job:
-                stop_event.wait(QUEUE_IDLE_SECONDS)
-                continue
-            process_remote_job(job, alpr, session)
-            # Immediately try the next queued video.
-        except requests.RequestException as exc:
-            log(f"[QUEUE] backend not reachable ({exc}); retry in {backoff:.0f}s")
-            stop_event.wait(backoff)
-            backoff = min(QUEUE_ERROR_BACKOFF_MAX, backoff * 2)
-        except Exception as exc:
-            log(f"[QUEUE] poll error ({exc}); retry in {backoff:.0f}s")
-            stop_event.wait(backoff)
-            backoff = min(QUEUE_ERROR_BACKOFF_MAX, backoff * 2)
-
-
-# ---------------------------------------------------------------------------
 # Supervisor
 # ---------------------------------------------------------------------------
 
@@ -1961,8 +1695,6 @@ def fetch_cameras() -> List[CameraConfig]:
                 enabled=bool(row.get("enabled")),
                 updated_at=str(row.get("updatedAt") or ""),
                 direction=str(row.get("direction") or "both"),
-                location_id=int(row.get("locationId") or 0),
-                remote_managed=bool(row.get("remoteManaged")),
             )
         )
     return cameras
@@ -2035,16 +1767,6 @@ def main() -> int:
     signal.signal(signal.SIGINT, handle_signal)
     signal.signal(signal.SIGTERM, handle_signal)
 
-    queue_thread: Optional[threading.Thread] = None
-    if QUEUE_ENABLED:
-        queue_thread = threading.Thread(
-            target=remote_queue_loop,
-            args=(alpr, stop_event),
-            name="video-scan-queue",
-            daemon=True,
-        )
-        queue_thread.start()
-
     workers: Dict[int, CameraWorker] = {}
 
     while not stop_event.is_set():
@@ -2056,13 +1778,7 @@ def main() -> int:
             continue
 
         try:
-            # Storage-queued videos are scanned once by the queue thread, never
-            # looped by a local camera thread.
-            wanted = {
-                camera.id: camera
-                for camera in cameras
-                if camera.enabled and not camera.remote_managed
-            }
+            wanted = {camera.id: camera for camera in cameras if camera.enabled}
 
             for camera_id in list(workers.keys()):
                 worker = workers[camera_id]
@@ -2116,8 +1832,6 @@ def main() -> int:
         worker.stop_event.set()
     for worker in workers.values():
         worker.join(timeout=5)
-    if queue_thread is not None:
-        queue_thread.join(timeout=5)
     log("worker stopped")
     return 0
 

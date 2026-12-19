@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   BarChart3,
   Building2,
@@ -39,7 +39,8 @@ import { PlatformFinancials } from './PlatformFinancials';
 import { VehicleEntryExitLogsPanel } from '../../components/VehicleEntryExitLogsPanel';
 import { SoundToggle } from '../../components/SoundToggle';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
-import { StaggerView } from '../../components/StaggerView';
+import { StaggerView, TAB_CONTAINER_TRANSITION } from '../../components/StaggerView';
+import { GlassDropdown, GlassSelect } from '../../components/GlassSelect';
 
 export type SuperAdminSection =
   | 'dashboard'
@@ -443,14 +444,14 @@ export function SuperAdminLayout({
               </span>
             </div>
 
-            <div className="relative shrink-0">
-              <select
-                value={locationFilter ?? ''}
+            <div className="shrink-0">
+              <GlassSelect
+                value={locationFilter !== null ? String(locationFilter) : ''}
                 onChange={(event) =>
                   setLocationFilter(event.target.value ? Number(event.target.value) : null)
                 }
                 aria-label="Filter by location"
-                className="h-8 max-w-[180px] appearance-none rounded-lg border border-white/[0.08] bg-[#13151b] pl-3 pr-8 text-xs font-medium text-[#cbd5e1] outline-none hover:border-white/[0.15] focus:border-[#f28c6b]/40"
+                className="h-8 min-w-[155px] max-w-[200px] text-xs font-medium"
               >
                 <option value="">All locations</option>
                 {locations.map((location) => (
@@ -458,8 +459,7 @@ export function SuperAdminLayout({
                     {location.name}
                   </option>
                 ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-[#64748b]" />
+              </GlassSelect>
             </div>
 
             <span className="hidden h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.08] bg-[#13151b] px-2.5 text-[10.5px] text-[#94a3b8] xl:inline-flex">
@@ -496,46 +496,64 @@ export function SuperAdminLayout({
               {demoMode ? 'Demo ON' : 'Live'}
             </button>
 
-            <div className="relative shrink-0">
-              <button
-                type="button"
-                onClick={() => setProfileOpen((value) => !value)}
-                className="inline-flex h-8 items-center gap-2 whitespace-nowrap rounded-lg border border-white/[0.08] bg-[#13151b] px-1.5 text-left text-xs font-medium text-[#f8fafc] hover:border-white/[0.15] hover:bg-[#1a1e28] slotix-transition cursor-pointer sm:pr-2.5"
-              >
-                <ProfileAvatar profile={profile} className="h-[22px] w-[22px] text-[10px]" />
-                <span className="hidden max-w-[120px] truncate sm:inline">Super Admin</span>
-                <ChevronDown className="hidden h-3 w-3 text-[#64748b] sm:block" />
-              </button>
-            {profileOpen && (
-              <div className="slotix-pop-in absolute right-0 top-10 z-20 w-60 rounded-xl border border-white/[0.1] bg-[#13151b] p-1.5 shadow-2xl">
-                <div className="px-2 py-1.5">
-                  <div className="truncate text-[12.5px] font-semibold text-[#f8fafc]">
-                    {profile.fullName}
+            <GlassDropdown
+              open={profileOpen}
+              onOpenChange={setProfileOpen}
+              minMenuWidth={240}
+              ariaLabel="Super Admin menu"
+              className="shrink-0"
+              trigger={({ open, toggle, onKeyDown }) => (
+                <button
+                  type="button"
+                  onClick={toggle}
+                  onKeyDown={onKeyDown}
+                  aria-haspopup="menu"
+                  aria-expanded={open}
+                  className={`inline-flex h-8 items-center gap-2 whitespace-nowrap rounded-xl border bg-[#13151B]/90 px-1.5 text-left text-xs font-medium text-[#f8fafc] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] hover:border-[#E07A5F]/50 focus-visible:outline-none focus-visible:border-[#E07A5F]/60 slotix-transition cursor-pointer sm:pr-2.5 ${
+                    open ? 'border-[#E07A5F]/60' : 'border-[#2A2E39]'
+                  }`}
+                >
+                  <ProfileAvatar profile={profile} className="h-[22px] w-[22px] text-[10px]" />
+                  <span className="hidden max-w-[120px] truncate sm:inline">Super Admin</span>
+                  <motion.span
+                    animate={{ rotate: open ? 180 : 0 }}
+                    transition={{ duration: reducedMotion ? 0 : 0.15, ease: sidebarEase }}
+                    className="hidden shrink-0 place-items-center sm:grid"
+                    aria-hidden="true"
+                  >
+                    <ChevronDown className={`h-3 w-3 ${open ? 'text-[#F28C6B]' : 'text-[#64748b]'}`} />
+                  </motion.span>
+                </button>
+              )}
+              header={
+                <>
+                  <div className="px-2.5 pb-2 pt-1.5">
+                    <div className="truncate text-[12.5px] font-semibold text-[#f8fafc]">
+                      {profile.fullName}
+                    </div>
+                    <div className="truncate text-[11px] text-[#94a3b8]">{profile.email}</div>
                   </div>
-                  <div className="truncate text-[11px] text-[#94a3b8]">{profile.email}</div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProfileOpen(false);
-                    go('settings');
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-[#cbd5e1] transition-colors hover:bg-[#1a1e28] hover:text-[#f28c6b]"
-                >
-                  <Settings className="h-3.5 w-3.5" />
-                  Settings &amp; Profile
-                </button>
-                <button
-                  type="button"
-                  onClick={onLogout}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-[#cbd5e1] transition-colors hover:bg-[#1a1e28] hover:text-[#f43f5e]"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  Sign out
-                </button>
-              </div>
-            )}
-            </div>
+                  <div className="my-1 h-px bg-white/[0.07]" aria-hidden="true" />
+                </>
+              }
+              items={[
+                {
+                  id: 'sa-settings',
+                  label: 'Settings & Profile',
+                  icon: Settings,
+                  active: section === 'settings',
+                  onSelect: () => go('settings'),
+                },
+                {
+                  id: 'sa-logout',
+                  label: 'Sign out',
+                  icon: LogOut,
+                  tone: 'danger',
+                  dividerBefore: true,
+                  onSelect: onLogout,
+                },
+              ]}
+            />
           </div>
         </header>
 
@@ -558,9 +576,18 @@ export function SuperAdminLayout({
         </div>
 
         <main className="flex-1 overflow-y-auto p-4 sm:p-6">
-          <StaggerView key={section} className="mx-auto max-w-[1400px]">
-            {page}
-          </StaggerView>
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={section}
+              initial={{ opacity: 0, y: 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={TAB_CONTAINER_TRANSITION}
+              className="mx-auto max-w-[1400px]"
+            >
+              <StaggerView>{page}</StaggerView>
+            </motion.div>
+          </AnimatePresence>
         </main>
 
         <footer className="flex items-center gap-3 border-t border-white/[0.07] px-5 py-2.5 text-[10px] text-[#526074]">

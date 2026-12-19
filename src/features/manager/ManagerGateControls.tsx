@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { ArrowDownLeft, ArrowUpRight, Loader2 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
 import { useToast } from '../../components/Toast';
+import { GlassSelect } from '../../components/GlassSelect';
 
 interface GateLocation {
   id: number;
@@ -76,18 +77,18 @@ export function ManagerGateControls({
           </p>
         </div>
         {locations.length > 1 && (
-          <select
-            value={locationId ?? ''}
+          <GlassSelect
+            value={locationId !== null ? String(locationId) : ''}
             onChange={(event) => setLocationId(Number(event.target.value))}
             aria-label="Facility for manual gate control"
-            className="rounded-lg border border-[#262932] bg-[#090a0d] px-2.5 py-1.5 text-[11px] text-[#cbd5e1] focus:outline-none focus:border-[#e07a5f]"
+            className="h-8 min-w-[180px] text-[11px]"
           >
             {locations.map((row) => (
               <option key={row.id} value={row.id}>
                 {row.code} · {row.name}
               </option>
             ))}
-          </select>
+          </GlassSelect>
         )}
       </div>
 

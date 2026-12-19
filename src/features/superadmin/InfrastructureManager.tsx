@@ -20,6 +20,7 @@ import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { DEMO_SA_LOCATIONS } from '../../lib/demoData';
 import { HoldToDelete } from '../../components/HoldToDelete';
 import { MorphActionButton } from '../../components/MorphActionButton';
+import { GlassSelect } from '../../components/GlassSelect';
 import { SaLocation } from './types';
 import { StaggerView } from '../../components/StaggerView';
 import {
@@ -835,8 +836,9 @@ export function InfrastructureManager({ locationFilter }: InfrastructureManagerP
 
               {drawer === 'edit' && (
                 <Field label="Status">
-                  <select
-                    className={inputClass}
+                  <GlassSelect
+                    aria-label="Facility status"
+                    className="w-full text-xs"
                     value={form.status}
                     onChange={(e) =>
                       setForm({ ...form, status: e.target.value as FormState['status'] })
@@ -845,7 +847,7 @@ export function InfrastructureManager({ locationFilter }: InfrastructureManagerP
                     <option value="active">Active</option>
                     <option value="maintenance">Maintenance</option>
                     <option value="inactive">Inactive</option>
-                  </select>
+                  </GlassSelect>
                 </Field>
               )}
 
@@ -1051,8 +1053,9 @@ export function InfrastructureManager({ locationFilter }: InfrastructureManagerP
                     <input className={inputClass} value={detail.city} disabled />
                   </Field>
                   <Field label="Status">
-                    <select
-                      className={inputClass}
+                    <GlassSelect
+                      aria-label="Facility detail status"
+                      className="w-full text-xs"
                       value={detailForm.status}
                       onChange={(e) =>
                         setDetailForm({
@@ -1065,7 +1068,7 @@ export function InfrastructureManager({ locationFilter }: InfrastructureManagerP
                       <option value="suspended">Suspended</option>
                       <option value="maintenance">Maintenance</option>
                       <option value="inactive">Inactive</option>
-                    </select>
+                    </GlassSelect>
                   </Field>
                 </div>
                 <Field label="Coordinates">

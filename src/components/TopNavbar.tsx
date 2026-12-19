@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Building2,
   CarFront,
-  Check,
   ChevronDown,
   HelpCircle,
   LogIn,
@@ -22,6 +21,7 @@ import type { ShellNavId } from './AppShell';
 import { ProfileAvatar } from './ProfileAvatar';
 import { CommandKeycap } from './optical/CommandSheet';
 import { SoundToggle } from './SoundToggle';
+import { GlassDropdown, type GlassDropdownItem } from './GlassSelect';
 
 type HeaderMenu = 'facility' | 'workspace' | 'user' | null;
 
@@ -94,6 +94,7 @@ export function TopNavbar({
   onSwitchAdminRole,
 }: TopNavbarProps) {
   const { enabled: demoEnabled, toggle: toggleDemoSimulation } = useDemoSimulation();
+  const reducedMotion = useReducedMotion();
   const [openMenu, setOpenMenu] = useState<HeaderMenu>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -164,25 +165,6 @@ export function TopNavbar({
     });
   }, [facilities]);
 
-  // One popover at a time, closed by Escape or a click outside the bar.
-  useEffect(() => {
-    if (!openMenu) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setOpenMenu(null);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpenMenu(null);
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [openMenu]);
-
   const selectedFacility = useMemo(
     () =>
       facilities.find((facility) => facility.id === selectedFacilityId) ??
@@ -215,7 +197,73 @@ export function TopNavbar({
     }
   };
 
-  const popoverTransition = { duration: 0.15, ease: EASE };
+  const facilityItems = useMemo<GlassDropdownItem[]>(() => {
+    const list: GlassDropdownItem[] = [];
+    if (facilities.length > 1) {
+      list.push({
+        id: 'facility-all',
+        label: 'All assigned facilities',
+        subtitle: 'Every facility in your scope',
+        icon: Building2,
+        active: selectedFacilityId === null,
+        onSelect: () => selectFacility(null),
+      });
+    }
+    facilities.forEach((facility, index) => {
+      list.push({
+        id: `facility-${facility.id}`,
+        label: facility.name,
+        subtitle: facility.code,
+        icon: Building2,
+        active: selectedFacilityId === facility.id,
+        dividerBefore: facilities.length > 1 && index === 0,
+        onSelect: () => selectFacility(facility.id),
+      });
+    });
+    return list;
+  }, [facilities, selectedFacilityId]);
+
+  const workspaceItems = useMemo<GlassDropdownItem[]>(
+    () =>
+      workspaceOptions.map((option) => ({
+        id: `workspace-${option.role}`,
+        label: option.label,
+        subtitle: option.subtitle,
+        icon: option.icon,
+        active: option.role === effectiveRole,
+        onSelect: () => {
+          if (option.role !== effectiveRole) onSwitchAdminRole(option.role);
+        },
+      })),
+    [workspaceOptions, effectiveRole, onSwitchAdminRole],
+  );
+
+  const userMenuItems = useMemo<GlassDropdownItem[]>(
+    () => [
+      {
+        id: 'nav-profile',
+        label: 'Profile & Support',
+        icon: UserCircle2,
+        onSelect: () => goTo('profile'),
+      },
+      {
+        id: 'nav-vehicles',
+        label: 'My Vehicles',
+        icon: Car,
+        onSelect: () => goTo('vehicles'),
+      },
+      {
+        id: 'nav-quick-switch',
+        label: 'Quick switch',
+        subtitle: '⌘K',
+        icon: Search,
+        onSelect: () => onOpenPalette(),
+      },
+    ],
+    [onOpenPalette],
+  );
+
+  const chevronTransition = { duration: reducedMotion ? 0 : 0.15, ease: EASE };
 
   return (
     <header
@@ -283,78 +331,48 @@ export function TopNavbar({
           {/* Facility switcher + ANPR heartbeat (ops workspaces only) */}
           {isOpsWorkspace && canReadLiveData && (
             <>
-              <div className="relative hidden sm:block">
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.98 }}
-                  onClick={() =>
-                    setOpenMenu((prev) => (prev === 'facility' ? null : 'facility'))
-                  }
-                  aria-haspopup="menu"
-                  aria-expanded={openMenu === 'facility'}
-                  title="Filter the workspace by facility"
-                  className="inline-flex h-8 max-w-[200px] items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#13151b] px-2.5 text-[11px] font-medium text-[#cbd5e1] hover:border-white/[0.15] hover:bg-[#1a1e28] slotix-transition cursor-pointer"
-                >
-                  <Building2 className="h-3.5 w-3.5 shrink-0 text-[#94a3b8]" />
-                  <span className="truncate">
-                    {selectedFacility
-                      ? selectedFacility.code
-                      : facilities.length === 0
-                        ? 'No facility'
-                        : 'Select facility'}
-                  </span>
-                  <motion.span
-                    animate={{ rotate: openMenu === 'facility' ? 180 : 0 }}
-                    transition={{ duration: 0.15, ease: EASE }}
-                    className="grid shrink-0 place-items-center"
-                    aria-hidden="true"
+              <GlassDropdown
+                open={openMenu === 'facility'}
+                onOpenChange={(next) => setOpenMenu(next ? 'facility' : null)}
+                items={facilityItems}
+                searchable={facilities.length > 5}
+                searchPlaceholder="Filter facilities..."
+                emptyLabel="No assigned facilities yet."
+                minMenuWidth={256}
+                ariaLabel="Facility filter"
+                className="hidden sm:block"
+                trigger={({ open, toggle, onKeyDown }) => (
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.98 }}
+                    onClick={toggle}
+                    onKeyDown={onKeyDown}
+                    aria-haspopup="menu"
+                    aria-expanded={open}
+                    title="Filter the workspace by facility"
+                    className={`inline-flex h-8 max-w-[200px] items-center gap-1.5 rounded-xl border bg-[#13151B]/90 px-2.5 text-[11px] font-medium text-[#cbd5e1] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] hover:border-[#E07A5F]/50 hover:text-[#f8fafc] focus-visible:outline-none focus-visible:border-[#E07A5F]/60 slotix-transition cursor-pointer ${
+                      open ? 'border-[#E07A5F]/60 text-[#f8fafc]' : 'border-[#2A2E39]'
+                    }`}
                   >
-                    <ChevronDown className="h-3 w-3 text-[#64748b]" />
-                  </motion.span>
-                </motion.button>
-
-                <AnimatePresence>
-                  {openMenu === 'facility' && (
-                    <motion.div
-                      role="menu"
-                      aria-label="Facility filter"
-                      initial={{ opacity: 0, y: -4 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -4 }}
-                      transition={popoverTransition}
-                      className="obs-scroll absolute right-0 top-full z-50 mt-2 max-h-[280px] w-64 overflow-y-auto rounded-xl border border-white/[0.1] bg-[#13151b] p-1.5 shadow-2xl"
+                    <Building2 className={`h-3.5 w-3.5 shrink-0 ${open ? 'text-[#F28C6B]' : 'text-[#94a3b8]'}`} />
+                    <span className="truncate">
+                      {selectedFacility
+                        ? selectedFacility.code
+                        : facilities.length === 0
+                          ? 'No facility'
+                          : 'Select facility'}
+                    </span>
+                    <motion.span
+                      animate={{ rotate: open ? 180 : 0 }}
+                      transition={chevronTransition}
+                      className="grid shrink-0 place-items-center"
+                      aria-hidden="true"
                     >
-                      {facilities.length > 1 && (
-                        <>
-                          <PopoverItem
-                            active={selectedFacilityId === null}
-                            icon={Building2}
-                            label="All assigned facilities"
-                            subtitle="Every facility in your scope"
-                            onClick={() => selectFacility(null)}
-                          />
-                          <div className="my-1 h-px bg-white/[0.07]" aria-hidden="true" />
-                        </>
-                      )}
-                      {facilities.map((facility) => (
-                        <PopoverItem
-                          key={facility.id}
-                          active={selectedFacilityId === facility.id}
-                          icon={Building2}
-                          label={facility.name}
-                          subtitle={facility.code}
-                          onClick={() => selectFacility(facility.id)}
-                        />
-                      ))}
-                      {facilities.length === 0 && (
-                        <div className="px-2.5 py-2 text-[11px] text-[#64748b]">
-                          No assigned facilities yet.
-                        </div>
-                      )}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
+                      <ChevronDown className={`h-3 w-3 ${open ? 'text-[#F28C6B]' : 'text-[#64748b]'}`} />
+                    </motion.span>
+                  </motion.button>
+                )}
+              />
 
               <span
                 title="Time of the last ANPR telemetry poll"
@@ -417,195 +435,178 @@ export function TopNavbar({
             <>
               {/* Workspace switcher (admins only) */}
               {workspaceOptions.length > 0 && (
-                <div className="relative hidden sm:block">
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.98 }}
-                    onClick={() =>
-                      setOpenMenu((prev) => (prev === 'workspace' ? null : 'workspace'))
-                    }
-                    aria-haspopup="menu"
-                    aria-expanded={openMenu === 'workspace'}
-                    title="Switch workspace"
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#13151b] px-2.5 text-xs font-medium text-[#e07a5f] hover:border-white/[0.15] hover:bg-[#1a1e28] slotix-transition cursor-pointer"
-                  >
-                    <WorkspaceIcon className="h-3.5 w-3.5 shrink-0" />
-                    <span className="max-w-[120px] truncate">{activeWorkspace.label}</span>
-                    <motion.span
-                      animate={{ rotate: openMenu === 'workspace' ? 180 : 0 }}
-                      transition={{ duration: 0.15, ease: EASE }}
-                      className="grid shrink-0 place-items-center"
-                      aria-hidden="true"
+                <GlassDropdown
+                  open={openMenu === 'workspace'}
+                  onOpenChange={(next) => setOpenMenu(next ? 'workspace' : null)}
+                  items={workspaceItems}
+                  minMenuWidth={256}
+                  ariaLabel="Switch workspace"
+                  className="hidden sm:block"
+                  trigger={({ open, toggle, onKeyDown }) => (
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.98 }}
+                      onClick={toggle}
+                      onKeyDown={onKeyDown}
+                      aria-haspopup="menu"
+                      aria-expanded={open}
+                      title="Switch workspace"
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-xl border bg-[#13151B]/90 px-2.5 text-xs font-medium text-[#e07a5f] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] hover:border-[#E07A5F]/50 focus-visible:outline-none focus-visible:border-[#E07A5F]/60 slotix-transition cursor-pointer ${
+                        open ? 'border-[#E07A5F]/60' : 'border-[#2A2E39]'
+                      }`}
                     >
-                      <ChevronDown className="h-3 w-3" />
-                    </motion.span>
-                  </motion.button>
-
-                  <AnimatePresence>
-                    {openMenu === 'workspace' && (
-                      <motion.div
-                        role="menu"
-                        aria-label="Switch workspace"
-                        initial={{ opacity: 0, y: -4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -4 }}
-                        transition={popoverTransition}
-                        className="absolute right-0 top-full z-50 mt-2 w-64 rounded-xl border border-white/[0.1] bg-[#13151b] p-1.5 shadow-2xl"
+                      <WorkspaceIcon className="h-3.5 w-3.5 shrink-0" />
+                      <span className="max-w-[120px] truncate">{activeWorkspace.label}</span>
+                      <motion.span
+                        animate={{ rotate: open ? 180 : 0 }}
+                        transition={chevronTransition}
+                        className="grid shrink-0 place-items-center"
+                        aria-hidden="true"
                       >
-                        {workspaceOptions.map((option) => (
-                          <PopoverItem
-                            key={option.role}
-                            active={option.role === effectiveRole}
-                            icon={option.icon}
-                            label={option.label}
-                            subtitle={option.subtitle}
-                            onClick={() => {
-                              setOpenMenu(null);
-                              if (option.role !== effectiveRole) onSwitchAdminRole(option.role);
-                            }}
-                          />
-                        ))}
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
+                        <ChevronDown className="h-3 w-3" />
+                      </motion.span>
+                    </motion.button>
+                  )}
+                />
               )}
 
               {/* User profile menu */}
-              <div className="relative">
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.98 }}
-                  onClick={() => setOpenMenu((prev) => (prev === 'user' ? null : 'user'))}
-                  aria-haspopup="menu"
-                  aria-expanded={openMenu === 'user'}
-                  aria-label="Open user menu"
-                  className="inline-flex h-8 items-center gap-2 rounded-lg border border-white/[0.08] bg-[#13151b] px-1.5 text-xs font-medium text-[#f8fafc] hover:border-white/[0.15] hover:bg-[#1a1e28] slotix-transition cursor-pointer sm:pr-2.5"
-                >
-                  <ProfileAvatar profile={profile} className="h-[22px] w-[22px] text-[10px]" />
-                  <span className="hidden max-w-[120px] truncate sm:inline">
-                    {profile.fullName.split(' ')[0]}
-                  </span>
-                  <ChevronDown className="hidden h-3 w-3 text-[#64748b] sm:block" aria-hidden="true" />
-                </motion.button>
-
-                <AnimatePresence>
-                  {openMenu === 'user' && (
-                    <motion.div
-                      role="menu"
-                      aria-label="User menu"
-                      initial={{ opacity: 0, y: -4 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -4 }}
-                      transition={popoverTransition}
-                      className="absolute right-0 top-full z-50 mt-2 w-60 rounded-xl border border-white/[0.1] bg-[#13151b] p-1.5 shadow-2xl"
+              <GlassDropdown
+                open={openMenu === 'user'}
+                onOpenChange={(next) => setOpenMenu(next ? 'user' : null)}
+                items={userMenuItems}
+                minMenuWidth={244}
+                ariaLabel="User menu"
+                trigger={({ open, toggle, onKeyDown }) => (
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.98 }}
+                    onClick={toggle}
+                    onKeyDown={onKeyDown}
+                    aria-haspopup="menu"
+                    aria-expanded={open}
+                    aria-label="Open user menu"
+                    className={`inline-flex h-8 items-center gap-2 rounded-xl border bg-[#13151B]/90 px-1.5 text-xs font-medium text-[#f8fafc] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] hover:border-[#E07A5F]/50 focus-visible:outline-none focus-visible:border-[#E07A5F]/60 slotix-transition cursor-pointer sm:pr-2.5 ${
+                      open ? 'border-[#E07A5F]/60' : 'border-[#2A2E39]'
+                    }`}
+                  >
+                    <ProfileAvatar profile={profile} className="h-[22px] w-[22px] text-[10px]" />
+                    <span className="hidden max-w-[120px] truncate sm:inline">
+                      {profile.fullName.split(' ')[0]}
+                    </span>
+                    <motion.span
+                      animate={{ rotate: open ? 180 : 0 }}
+                      transition={chevronTransition}
+                      className="hidden shrink-0 place-items-center sm:grid"
+                      aria-hidden="true"
                     >
-                      <div className="px-2.5 pb-2 pt-1.5">
-                        <div className="truncate text-[12.5px] font-semibold text-[#f8fafc]">
-                          {profile.fullName}
-                        </div>
-                        <div className="truncate text-[11px] text-[#94a3b8]">{profile.email}</div>
-                        <div className="mt-2 flex items-center gap-1.5">
-                          <span className="rounded-full border border-white/[0.08] bg-[#1a1e28] px-1.5 py-0.5 text-[10px] font-medium text-[#cbd5e1]">
-                            {ROLE_LABEL[effectiveRole]}
-                          </span>
-                          <span className="flex items-center gap-1 text-[10px] text-[#64748b]">
-                            <span
-                              aria-hidden="true"
-                              className="h-1 w-1 rounded-full bg-[#e07a5f]"
-                            />
-                            Session active
-                          </span>
-                        </div>
+                      <ChevronDown className={`h-3 w-3 ${open ? 'text-[#F28C6B]' : 'text-[#64748b]'}`} />
+                    </motion.span>
+                  </motion.button>
+                )}
+                header={
+                  <>
+                    <div className="px-2.5 pb-2 pt-1.5">
+                      <div className="truncate text-[12.5px] font-semibold text-[#f8fafc]">
+                        {profile.fullName}
                       </div>
-
-                      <div className="my-1 h-px bg-white/[0.07]" aria-hidden="true" />
-
-                      <PopoverItem
-                        icon={UserCircle2}
-                        label="Profile & Support"
-                        onClick={() => goTo('profile')}
-                      />
-                      <PopoverItem
-                        icon={Car}
-                        label="My Vehicles"
-                        onClick={() => goTo('vehicles')}
-                      />
-                      <PopoverItem
-                        icon={Search}
-                        label="Quick switch"
-                        subtitle="⌘K"
-                        onClick={() => {
-                          setOpenMenu(null);
-                          onOpenPalette();
-                        }}
-                      />
-
-                      {/* Narrow screens keep workspace and demo controls here */}
-                      <div className="sm:hidden">
-                        <div className="my-1 h-px bg-white/[0.07]" aria-hidden="true" />
-                        <div className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#64748b]">
-                          Environment
-                        </div>
-                        <button
-                          type="button"
-                          onClick={toggleDemoSimulation}
-                          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] text-[#cbd5e1] hover:bg-[#1a1e28] hover:text-[#f8fafc] slotix-transition cursor-pointer"
-                        >
-                          <Zap
-                            className={`h-3.5 w-3.5 shrink-0 ${
-                              demoEnabled ? 'text-amber-300' : 'text-[#94a3b8]'
-                            }`}
-                          />
-                          <span className="flex-1 truncate">
-                            {demoEnabled ? 'Demo mode on' : 'Demo mode off'}
-                          </span>
+                      <div className="truncate text-[11px] text-[#94a3b8]">{profile.email}</div>
+                      <div className="mt-2 flex items-center gap-1.5">
+                        <span className="rounded-full border border-white/[0.08] bg-[#1a1e28] px-1.5 py-0.5 text-[10px] font-medium text-[#cbd5e1]">
+                          {ROLE_LABEL[effectiveRole]}
+                        </span>
+                        <span className="flex items-center gap-1 text-[10px] text-[#64748b]">
                           <span
                             aria-hidden="true"
-                            className={`h-1.5 w-1.5 rounded-full ${
-                              demoEnabled ? 'bg-amber-400' : 'bg-[#64748b]'
-                            }`}
+                            className="h-1 w-1 rounded-full bg-[#e07a5f]"
                           />
-                        </button>
+                          Session active
+                        </span>
+                      </div>
+                    </div>
+                    <div className="my-1 h-px bg-white/[0.07]" aria-hidden="true" />
+                  </>
+                }
+                footer={
+                  <>
+                    {/* Narrow screens keep workspace and demo controls here */}
+                    <div className="sm:hidden">
+                      <div className="my-1 h-px bg-white/[0.07]" aria-hidden="true" />
+                      <div className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#64748b]">
+                        Environment
+                      </div>
+                      <button
+                        type="button"
+                        onClick={toggleDemoSimulation}
+                        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] text-[#cbd5e1] hover:bg-white/[0.04] hover:text-[#f8fafc] slotix-transition cursor-pointer"
+                      >
+                        <Zap
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            demoEnabled ? 'text-amber-300' : 'text-[#94a3b8]'
+                          }`}
+                        />
+                        <span className="flex-1 truncate">
+                          {demoEnabled ? 'Demo mode on' : 'Demo mode off'}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            demoEnabled ? 'bg-amber-400' : 'bg-[#64748b]'
+                          }`}
+                        />
+                      </button>
 
-                        {workspaceOptions.length > 1 && (
-                          <>
-                            <div className="px-2.5 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#64748b]">
-                              Workspace
-                            </div>
-                            {workspaceOptions.map((option) => (
-                              <PopoverItem
+                      {workspaceOptions.length > 1 && (
+                        <>
+                          <div className="px-2.5 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#64748b]">
+                            Workspace
+                          </div>
+                          {workspaceOptions.map((option) => {
+                            const Icon = option.icon;
+                            const active = option.role === effectiveRole;
+                            return (
+                              <button
                                 key={option.role}
-                                active={option.role === effectiveRole}
-                                icon={option.icon}
-                                label={option.label}
-                                subtitle={option.subtitle}
+                                type="button"
+                                role="menuitem"
                                 onClick={() => {
                                   setOpenMenu(null);
                                   if (option.role !== effectiveRole) onSwitchAdminRole(option.role);
                                 }}
-                              />
-                            ))}
-                          </>
-                        )}
-                      </div>
+                                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left slotix-transition cursor-pointer hover:bg-white/[0.04]"
+                              >
+                                <Icon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-[#F28C6B]' : 'text-[#94a3b8]'}`} />
+                                <span className="min-w-0 flex-1">
+                                  <span className={`block truncate text-[12px] font-medium ${active ? 'text-[#F28C6B]' : 'text-[#f8fafc]'}`}>
+                                    {option.label}
+                                  </span>
+                                  <span className="block truncate text-[10.5px] text-[#64748b]">
+                                    {option.subtitle}
+                                  </span>
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </>
+                      )}
+                    </div>
 
-                      <div className="my-1 h-px bg-white/[0.07]" aria-hidden="true" />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOpenMenu(null);
-                          onLogout();
-                        }}
-                        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] text-rose-300 hover:bg-rose-500/10 hover:text-rose-200 slotix-transition cursor-pointer"
-                      >
-                        <LogOut className="h-3.5 w-3.5 shrink-0" />
-                        Sign out
-                      </button>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
+                    <div className="my-1 h-px bg-white/[0.07]" aria-hidden="true" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        onLogout();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] text-rose-300 hover:bg-rose-500/10 hover:text-rose-200 slotix-transition cursor-pointer"
+                    >
+                      <LogOut className="h-3.5 w-3.5 shrink-0" />
+                      Sign out
+                    </button>
+                  </>
+                }
+              />
             </>
           ) : (
             <motion.button
@@ -621,35 +622,6 @@ export function TopNavbar({
         </div>
       </div>
     </header>
-  );
-}
-
-interface PopoverItemProps {
-  icon: React.ComponentType<{ className?: string }>;
-  label: string;
-  subtitle?: string;
-  active?: boolean;
-  onClick: () => void;
-}
-
-/** One row inside a header popover: icon, label, optional line, active check. */
-function PopoverItem({ icon: Icon, label, subtitle, active, onClick }: PopoverItemProps) {
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      onClick={onClick}
-      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left slotix-transition cursor-pointer hover:bg-[#1a1e28]"
-    >
-      <Icon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-[#e07a5f]' : 'text-[#94a3b8]'}`} />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[12px] font-medium text-[#f8fafc]">{label}</span>
-        {subtitle && (
-          <span className="block truncate text-[10.5px] text-[#64748b]">{subtitle}</span>
-        )}
-      </span>
-      {active && <Check className="h-3.5 w-3.5 shrink-0 text-[#e07a5f]" aria-hidden="true" />}
-    </button>
   );
 }
 

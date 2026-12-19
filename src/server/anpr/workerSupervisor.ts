@@ -120,11 +120,6 @@ function spawnWorker(): void {
     SLOTIX_API_URL: (envFileValue('SLOTIX_API_URL') || `http://127.0.0.1:${port}`).replace(/\/$/, ''),
     SUPABASE_URL: envFileValue('SUPABASE_URL'),
     SUPABASE_SERVICE_ROLE_KEY: envFileValue('SUPABASE_SERVICE_ROLE_KEY'),
-    ANPR_UPLOAD_BUCKET: envFileValue('ANPR_UPLOAD_BUCKET') || 'anpr-uploads',
-    ANPR_REMOTE_QUEUE_ENABLED: envFileValue('ANPR_REMOTE_QUEUE_ENABLED') || 'true',
-    ANPR_QUEUE_IDLE_SECONDS: envFileValue('ANPR_QUEUE_IDLE_SECONDS') || '2',
-    ANPR_CLEANUP_STORAGE: envFileValue('ANPR_CLEANUP_STORAGE') || 'false',
-    ANPR_WORKER_ID: envFileValue('ANPR_WORKER_ID') || `worker-${process.pid}`,
     PYTHONUNBUFFERED: '1',
   };
   console.log(

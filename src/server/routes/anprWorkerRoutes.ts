@@ -15,14 +15,6 @@ import {
 import { type AuthRequest, requireAuth, requireRole } from '../../middleware/auth.ts';
 import { createNotification } from '../notify.ts';
 import { getCameraDirection, resolveEventTypeForDirection } from '../anpr/direction.ts';
-import {
-  claimNextVideoScanJob,
-  completeVideoScanJob,
-  createVideoDownloadUrl,
-  deleteVideoFromStorage,
-  latestVideoJobsByCamera,
-  videoUploadBucket,
-} from '../anpr/videoScanQueue.ts';
 import { hasValidStateCode, validateIndianPlate } from '../anpr/plate.ts';
 import {
   anprWorkerSupervisorStatus,
@@ -221,9 +213,6 @@ anprWorkerRouter.get('/cameras', requireWorkerToken, async (_req, res) => {
       .where(eq(cameras.enabled, true))
       .orderBy(cameras.id);
 
-    // A camera whose latest video upload is in the remote Storage queue is scanned
-    // by the queue thread only, so the local camera thread must not loop the same file.
-    const latestJobs = await latestVideoJobsByCamera(rows.map((row) => row.id));
     res.json({
       cameras: rows.map((row) => {
         // Strip pasted quotes and normalize slashes before resolving the path.
@@ -247,85 +236,12 @@ anprWorkerRouter.get('/cameras', requireWorkerToken, async (_req, res) => {
           rtspUrl,
           videoPath: resolvedVideo,
           zone: row.zone ?? '',
-          remoteManaged: row.sourceType === 'video' && latestJobs.has(row.id),
         };
       }),
     });
   } catch (error) {
     console.error('[ANPR Worker] Camera list failed:', error);
     res.status(500).json({ error: 'Unable to list cameras for the worker.' });
-  }
-});
-
-/**
- * GET /api/anpr/worker/jobs/next
- * Atomically claims one queued Storage video job and returns a short-lived
- * signed download URL. Returns { job: null } when the queue is empty.
- */
-anprWorkerRouter.get('/jobs/next', requireWorkerToken, async (req, res) => {
-  try {
-    const claimedBy =
-      String(req.header('x-anpr-worker-id') || req.query.workerId || 'anpr-worker')
-        .trim()
-        .slice(0, 120) || 'anpr-worker';
-    const job = await retryOnConnectionError(() => claimNextVideoScanJob(claimedBy));
-    if (!job) return res.json({ job: null });
-    const downloadUrl = await createVideoDownloadUrl(job.storagePath);
-    res.json({
-      job: {
-        ...job,
-        bucket: videoUploadBucket(),
-        downloadUrl,
-      },
-    });
-  } catch (error) {
-    console.error('[ANPR Worker] Claim video job failed:', error);
-    res.status(500).json({ error: 'Unable to claim the next video scan job.' });
-  }
-});
-
-/**
- * POST /api/anpr/worker/jobs/:id/complete
- * Marks a claimed job completed or failed and stores its summary counts.
- */
-anprWorkerRouter.post('/jobs/:id/complete', requireWorkerToken, async (req, res) => {
-  const jobId = parseId(req.params.id);
-  if (!jobId) return res.status(400).json({ error: 'Invalid job ID.' });
-  const status = String(req.body?.status || '').trim().toLowerCase();
-  if (status !== 'completed' && status !== 'failed') {
-    return res.status(400).json({ error: 'status must be completed or failed.' });
-  }
-
-  try {
-    const result = await retryOnConnectionError(() =>
-      completeVideoScanJob(jobId, {
-        status,
-        errorMessage: typeof req.body?.errorMessage === 'string' ? req.body.errorMessage : '',
-        summary: req.body?.summary ?? req.body?.counts ?? req.body,
-      })
-    );
-    if (!result.job) return res.status(404).json({ error: 'Video scan job not found.' });
-    if (!result.updated) {
-      if (result.job.status === 'completed' || result.job.status === 'failed') {
-        // Idempotent retry after a dropped worker response.
-        return res.json({ job: result.job });
-      }
-      return res.status(409).json({ error: 'Video scan job is not processing.' });
-    }
-
-    const cleanupRequested =
-      req.body?.cleanupStorage === true ||
-      String(req.query.cleanupStorage ?? req.query.cleanup ?? '').trim() === '1' ||
-      ['true', '1', 'yes'].includes(
-        String(process.env.ANPR_CLEANUP_STORAGE || '').trim().toLowerCase()
-      );
-    if (cleanupRequested) {
-      await deleteVideoFromStorage(result.job.storagePath);
-    }
-    res.json({ job: result.job });
-  } catch (error) {
-    console.error('[ANPR Worker] Complete video job failed:', error);
-    res.status(500).json({ error: 'Unable to complete the video scan job.' });
   }
 });
 
@@ -378,29 +294,11 @@ anprWorkerRouter.post('/scans', requireWorkerToken, async (req, res) => {
       : [];
     const zoneName = zoneRows[0]?.name ?? '';
 
-    // An explicit direction from a queued video job (IN / OUT) overrides the
-    // camera default, and an optional locationId must match the camera's facility.
-    const requestedLocationId = req.body?.locationId ? parseId(req.body.locationId) : null;
-    if (requestedLocationId && requestedLocationId !== camera.locationId) {
-      return res.status(403).json({ error: 'Access denied for unassigned parking facility.' });
-    }
-    const requestedDirection = String(req.body?.direction ?? '').trim().toUpperCase();
-    const jobDirection =
-      requestedDirection === 'IN' || requestedDirection === 'ENTRY'
-        ? 'entry'
-        : requestedDirection === 'OUT' || requestedDirection === 'EXIT'
-          ? 'exit'
-          : '';
-    const direction = (jobDirection ||
-      (camera.direction as 'entry' | 'exit' | 'both') ||
-      getCameraDirection(camera)) as 'entry' | 'exit' | 'both';
-    const eventType = resolveEventTypeForDirection(direction).eventType;
-
     const detectedAt = req.body?.detectedAt ? new Date(String(req.body.detectedAt)) : new Date();
     const eventTimestamp = Number.isNaN(detectedAt.getTime()) ? new Date() : detectedAt;
 
     // Stationary-vehicle guard: skip the write (and the image files) while the
-    // same plate and event type was already accepted from this camera inside the cooldown.
+    // same plate was already accepted from this camera inside the cooldown.
     const cooldownStart = new Date(
       eventTimestamp.getTime() - ANPR_DUPLICATE_COOLDOWN_SEC * 1000
     );
@@ -412,7 +310,6 @@ anprWorkerRouter.post('/scans', requireWorkerToken, async (req, res) => {
           and(
             eq(cctvEvents.sourceCameraId, String(camera.id)),
             eq(cctvEvents.plateText, validation.normalized),
-            eq(cctvEvents.eventType, eventType),
             gt(cctvEvents.eventTimestamp, cooldownStart)
           )
         )
@@ -436,6 +333,8 @@ anprWorkerRouter.post('/scans', requireWorkerToken, async (req, res) => {
     const plateImageRef = cropBuffer ? await saveImage(cropBuffer, 'plate') : '';
     const vehicleImageRef = frameBuffer ? await saveImage(frameBuffer, 'frame') : '';
 
+    const direction = (camera.direction as 'entry' | 'exit' | 'both') || getCameraDirection(camera);
+    const eventType = resolveEventTypeForDirection(direction).eventType;
     const sourceEventId = `${camera.id}:${validation.normalized}:${Math.floor(eventTimestamp.getTime() / 1000)}`;
 
     const inserted = await retryOnConnectionError(() =>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, LifeBuoy, RefreshCw, Send, X } from 'lucide-react';
 import { MorphActionButton } from '../../components/MorphActionButton';
+import { GlassSelect } from '../../components/GlassSelect';
 import { apiRequest } from '../../services/api';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { DEMO_SA_CASES } from '../../lib/demoData';
@@ -266,15 +267,16 @@ function ResolutionDrawer({
           </div>
 
           <Field label="Status">
-            <select
-              className={inputClass}
+            <GlassSelect
+              aria-label="Case status"
+              className="w-full text-xs"
               value={status}
               onChange={(e) => setStatus(e.target.value as SaCase['status'])}
             >
               <option value="open">Open</option>
               <option value="in_review">In review</option>
               <option value="resolved">Resolved</option>
-            </select>
+            </GlassSelect>
           </Field>
 
           <Field label="Resolution notes">

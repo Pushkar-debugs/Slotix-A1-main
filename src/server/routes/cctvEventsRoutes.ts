@@ -134,8 +134,13 @@ cctvEventsRouter.get('/', async (req: AuthRequest, res) => {
     const events = hasMore ? rows.slice(0, limit) : rows;
 
     const totalRows = await db
-      .select({ count: sql<number>`count(*)::int` })
+      .select({ count: sql<number>`count(distinct ${cctvEvents.id})::int` })
       .from(cctvEvents)
+      .innerJoin(parkingLocations, eq(cctvEvents.locationId, parkingLocations.id))
+      .leftJoin(
+        cameras,
+        sql`${cameras.id}::text = ${cctvEvents.sourceCameraId} OR ${cameras.sourceCameraId} = ${cctvEvents.sourceCameraId}`
+      )
       .where(where);
 
     const nowMs = Date.now();

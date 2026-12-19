@@ -17,6 +17,7 @@ import { DEMO_SA_LOCATION_OPTIONS, DEMO_SA_USERS } from '../../lib/demoData';
 import { SaLocationOption, SaUser } from './types';
 import { StaggerView } from '../../components/StaggerView';
 import { MorphActionButton } from '../../components/MorphActionButton';
+import { GlassSelect } from '../../components/GlassSelect';
 import {
   CardHeader,
   EmptyBlock,
@@ -254,8 +255,9 @@ export function UserRoleAdmin({ locationFilter }: UserRoleAdminProps) {
             </Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Role">
-                <select
-                  className={inputClass}
+                <GlassSelect
+                  aria-label="New user role"
+                  className="w-full text-xs"
                   value={addForm.role}
                   onChange={(e) =>
                     setAddForm({
@@ -267,11 +269,12 @@ export function UserRoleAdmin({ locationFilter }: UserRoleAdminProps) {
                   <option value="parking_manager">Parking Manager</option>
                   <option value="admin">Parking Owner</option>
                   <option value="normal_user">Customer</option>
-                </select>
+                </GlassSelect>
               </Field>
               <Field label="Location">
-                <select
-                  className={inputClass}
+                <GlassSelect
+                  aria-label="New user location"
+                  className="w-full text-xs"
                   value={addForm.locationId}
                   onChange={(e) => setAddForm({ ...addForm, locationId: e.target.value })}
                 >
@@ -281,7 +284,7 @@ export function UserRoleAdmin({ locationFilter }: UserRoleAdminProps) {
                       {location.name}
                     </option>
                   ))}
-                </select>
+                </GlassSelect>
               </Field>
             </div>
             <MorphActionButton
@@ -337,26 +340,28 @@ export function UserRoleAdmin({ locationFilter }: UserRoleAdminProps) {
           subtitle="Change a role, reassign a location or suspend an account"
           right={
             <div className="flex flex-wrap items-center gap-2">
-              <select
+              <GlassSelect
+                aria-label="Filter directory by role"
                 value={roleFilter}
                 onChange={(e) => setRoleFilter(e.target.value)}
-                className="rounded-lg border border-white/[0.08] bg-[#090a0d] px-2 py-1.5 text-[10px] text-[#cbd5e1] outline-none"
+                className="h-8 min-w-[125px] text-[11px]"
               >
                 <option value="all">All roles</option>
                 <option value="normal_user">Customers</option>
                 <option value="parking_manager">Managers</option>
                 <option value="admin">Owners</option>
                 <option value="super_admin">Super Admin</option>
-              </select>
-              <select
+              </GlassSelect>
+              <GlassSelect
+                aria-label="Filter directory by status"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="rounded-lg border border-white/[0.08] bg-[#090a0d] px-2 py-1.5 text-[10px] text-[#cbd5e1] outline-none"
+                className="h-8 min-w-[125px] text-[11px]"
               >
                 <option value="all">All statuses</option>
                 <option value="active">Active</option>
                 <option value="suspended">Suspended</option>
-              </select>
+              </GlassSelect>
             </div>
           }
         />
@@ -520,8 +525,9 @@ function ManageUserForm({
     <div className="flex flex-1 flex-col">
       <div className="flex-1 space-y-3 p-5">
         <Field label="Role">
-          <select
-            className={inputClass}
+          <GlassSelect
+            aria-label="Edit user role"
+            className="w-full text-xs"
             value={role}
             disabled={protectedOwner}
             onChange={(e) => setRole(e.target.value)}
@@ -530,11 +536,12 @@ function ManageUserForm({
             <option value="parking_manager">Parking Manager</option>
             <option value="admin">Parking Owner</option>
             <option value="super_admin">Super Admin</option>
-          </select>
+          </GlassSelect>
         </Field>
         <Field label="Assigned location">
-          <select
-            className={inputClass}
+          <GlassSelect
+            aria-label="Edit assigned location"
+            className="w-full text-xs"
             value={locationId}
             disabled={protectedOwner}
             onChange={(e) => setLocationId(e.target.value)}
@@ -545,18 +552,19 @@ function ManageUserForm({
                 {location.name}
               </option>
             ))}
-          </select>
+          </GlassSelect>
         </Field>
         <Field label="Account status">
-          <select
-            className={inputClass}
+          <GlassSelect
+            aria-label="Edit account status"
+            className="w-full text-xs"
             value={status}
             disabled={protectedOwner}
             onChange={(e) => setStatus(e.target.value)}
           >
             <option value="active">Active</option>
             <option value="suspended">Suspended</option>
-          </select>
+          </GlassSelect>
         </Field>
         <div className="flex items-start gap-2 rounded-xl border border-white/[0.08] bg-[#1a1e28] p-3">
           <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#f28c6b]" />

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Cctv, KeyRound, Lock, QrCode, Save, ShieldCheck, Sliders, UserCheck, UserCircle2 } from 'lucide-react';
 import { MorphActionButton } from '../../components/MorphActionButton';
 import { apiRequest } from '../../services/api';
@@ -7,7 +7,7 @@ import { useToast } from '../../components/Toast';
 import { useAuth } from '../../context/AuthContext';
 import { AvatarEditor } from '../../components/ProfileAvatar';
 import { UpiSettingsForm } from '../../components/UpiSettingsForm';
-import { StaggerView } from '../../components/StaggerView';
+import { StaggerView, TAB_CONTAINER_TRANSITION } from '../../components/StaggerView';
 
 const inputClass =
   'w-full rounded-lg border border-white/[0.08] bg-[#0f1117] px-3 py-2 text-xs text-[#f8fafc] placeholder:text-[#64748b] outline-none transition-colors focus:border-[#e07a5f] focus:ring-2 focus:ring-[#e07a5f]/20';
@@ -164,7 +164,15 @@ export function ManagerSettingsPanel() {
         })}
       </nav>
 
-      <div className="slotix-tab-in grid items-start gap-5 lg:grid-cols-2">
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={tab}
+          initial={{ opacity: 0, y: 18 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -10 }}
+          transition={TAB_CONTAINER_TRANSITION}
+          className="grid items-start gap-5 lg:grid-cols-2"
+        >
         {tab === 'profile' && (
           <form
             onSubmit={handleSaveProfile}
@@ -311,7 +319,8 @@ export function ManagerSettingsPanel() {
             <UpiSettingsForm />
           </div>
         )}
-      </div>
+        </motion.div>
+      </AnimatePresence>
     </StaggerView>
   );
 }

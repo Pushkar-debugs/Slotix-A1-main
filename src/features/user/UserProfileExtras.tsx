@@ -1,5 +1,5 @@
 import React, { startTransition, useCallback, useEffect, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Bell,
   BellOff,
@@ -19,10 +19,13 @@ import { apiRequest } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../components/Toast';
 import { ActionButton, SurfaceCard } from '../../components/ui/SlotixUI';
+import { GlassDatePicker } from '../../components/GlassDateRangePicker';
+import { GlassSelect } from '../../components/GlassSelect';
 import { BookingRecord } from '../../types/slotix';
 import { formatDateTime } from '../../utils/format';
 import { supabase } from '../../lib/supabase';
 import { LiquidRating } from '../../components/optical/LiquidRating';
+import { TAB_CONTAINER_TRANSITION } from '../../components/StaggerView';
 import {
   consumePendingFeedbackLocation,
   consumePendingReportLocation,
@@ -532,13 +535,23 @@ export function UserProfileExtras({
       notify('Select an eligible booking.', 'error');
       return;
     }
+    const startDt = new Date(modForm.startTime);
+    const endDt = new Date(modForm.endTime);
+    if (!modForm.startTime || !modForm.endTime || Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime())) {
+      notify('Select both new start and end date/time.', 'error');
+      return;
+    }
+    if (endDt <= startDt) {
+      notify('End time must be after start time.', 'error');
+      return;
+    }
     setBusy('mod');
     try {
       await apiRequest(`/api/bookings/${modForm.bookingId}/modification-requests`, {
         method: 'POST',
         body: {
-          startTime: new Date(modForm.startTime).toISOString(),
-          endTime: new Date(modForm.endTime).toISOString(),
+          startTime: startDt.toISOString(),
+          endTime: endDt.toISOString(),
           reason: modForm.reason,
         },
       });
@@ -600,9 +613,17 @@ export function UserProfileExtras({
         })}
       </nav>
 
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={tab}
+          initial={{ opacity: 0, y: 18 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -10 }}
+          transition={TAB_CONTAINER_TRANSITION}
+        >
       {/* Emergency contact */}
       {tab === 'emergency' && (
-        <SurfaceCard className="slotix-panel slotix-profile-card slotix-tab-in p-5 sm:p-6 space-y-4">
+        <SurfaceCard className="slotix-panel slotix-profile-card p-5 sm:p-6 space-y-4">
           <SectionHeading
             icon={ShieldAlert}
             title="Emergency contact"
@@ -673,7 +694,7 @@ export function UserProfileExtras({
 
       {/* Feedback */}
       {tab === 'feedback' && (
-        <div className="slotix-tab-in grid items-start gap-5 xl:grid-cols-[1.05fr_0.95fr]">
+        <div className="grid items-start gap-5 xl:grid-cols-[1.05fr_0.95fr]">
           <SurfaceCard
             id="user-feedback-card"
             className="slotix-panel slotix-profile-card p-5 sm:p-6 space-y-4 scroll-mt-24"
@@ -686,11 +707,11 @@ export function UserProfileExtras({
               badgeIcon={MapPin}
             />
             <form onSubmit={submitFeedback} className="space-y-3">
-              <label className="block space-y-1 text-[11px] text-[#94a3b8]">
-                <span>Parking location</span>
-                <select
+              <div className="space-y-1 text-[11px] text-[#94a3b8]">
+                <span className="block">Parking location</span>
+                <GlassSelect
                   id="user-feedback-location"
-                  className={inputClass}
+                  className="w-full text-xs"
                   value={ratingLocationId}
                   onChange={(e) => setRatingLocationId(e.target.value)}
                   disabled={locations.length === 0}
@@ -708,8 +729,8 @@ export function UserProfileExtras({
                       {loc.name}
                     </option>
                   ))}
-                </select>
-              </label>
+                </GlassSelect>
+              </div>
               <div className="flex flex-wrap items-center gap-3">
                 <LiquidRating value={rating} onChange={setRating} label="Parking location rating" />
                 <span className="text-xs text-[#94a3b8]">{rating} / 5</span>
@@ -773,7 +794,7 @@ export function UserProfileExtras({
 
       {/* Account & password */}
       {tab === 'account' && (
-        <div className="slotix-tab-in grid items-start gap-5 lg:grid-cols-2">
+        <div className="grid items-start gap-5 lg:grid-cols-2">
           {accountPanel}
           <SurfaceCard className="slotix-panel slotix-profile-card p-5 sm:p-6 space-y-4">
             <SectionHeading
@@ -836,7 +857,7 @@ export function UserProfileExtras({
 
       {/* Support tickets */}
       {tab === 'help' && (
-        <div className="slotix-tab-in grid items-start gap-5 xl:grid-cols-[1.05fr_0.95fr]">
+        <div className="grid items-start gap-5 xl:grid-cols-[1.05fr_0.95fr]">
           <SurfaceCard
             id="support-report-form"
             className="slotix-panel slotix-profile-card p-5 sm:p-6 space-y-4 scroll-mt-24"
@@ -872,10 +893,11 @@ export function UserProfileExtras({
                   required
                 />
               </label>
-              <label className="space-y-1 text-[11px] text-[#94a3b8]">
-                <span>Issue / Problem Label</span>
-                <select
-                  className={inputClass}
+              <div className="space-y-1 text-[11px] text-[#94a3b8]">
+                <span className="block">Issue / Problem Label</span>
+                <GlassSelect
+                  aria-label="Issue / Problem Label"
+                  className="w-full text-xs"
                   value={ticketForm.issueLabel}
                   onChange={(e) =>
                     setTicketForm({
@@ -889,12 +911,13 @@ export function UserProfileExtras({
                       {label}
                     </option>
                   ))}
-                </select>
-              </label>
-              <label className="space-y-1 text-[11px] text-[#94a3b8]">
-                <span>Priority</span>
-                <select
-                  className={inputClass}
+                </GlassSelect>
+              </div>
+              <div className="space-y-1 text-[11px] text-[#94a3b8]">
+                <span className="block">Priority</span>
+                <GlassSelect
+                  aria-label="Priority"
+                  className="w-full text-xs"
                   value={ticketForm.priority}
                   onChange={(e) =>
                     setTicketForm({
@@ -908,12 +931,12 @@ export function UserProfileExtras({
                       {option.label}
                     </option>
                   ))}
-                </select>
-              </label>
-              <label className="space-y-1 text-[11px] text-[#94a3b8] sm:col-span-2">
-                <span>Parking Location</span>
-                <select
-                  className={inputClass}
+                </GlassSelect>
+              </div>
+              <div className="space-y-1 text-[11px] text-[#94a3b8] sm:col-span-2">
+                <span className="block">Parking Location</span>
+                <GlassSelect
+                  className="w-full text-xs"
                   value={ticketForm.parkingLocationId}
                   onChange={(e) => {
                     setTicketForm({ ...ticketForm, parkingLocationId: e.target.value });
@@ -932,8 +955,8 @@ export function UserProfileExtras({
                       {loc.name}
                     </option>
                   ))}
-                </select>
-              </label>
+                </GlassSelect>
+              </div>
               {reportTargetName && (
                 <p className="sm:col-span-2 text-[11px] text-[#e07a5f] flex items-center gap-1.5">
                   <MapPin className="h-3 w-3" />
@@ -1055,7 +1078,7 @@ export function UserProfileExtras({
       )}
 
       {tab === 'booking' && (
-        <div className="slotix-tab-in grid items-start gap-5 xl:grid-cols-2">
+        <div className="grid items-start gap-5 xl:grid-cols-2">
           {/* Modification requests */}
           <SurfaceCard className="slotix-panel slotix-profile-card p-5 sm:p-6 space-y-4">
             <SectionHeading
@@ -1066,8 +1089,8 @@ export function UserProfileExtras({
               badgeIcon={Car}
             />
             <form onSubmit={requestModification} className="space-y-3">
-              <select
-                className={inputClass}
+              <GlassSelect
+                className="w-full text-xs"
                 value={modForm.bookingId}
                 onChange={(e) => setModForm({ ...modForm, bookingId: e.target.value })}
                 aria-label="Booking to change"
@@ -1078,21 +1101,29 @@ export function UserProfileExtras({
                     {booking.bookingRef} · {booking.locationName}
                   </option>
                 ))}
-              </select>
+              </GlassSelect>
               <div className="grid gap-3 sm:grid-cols-2">
-                <input
-                  type="datetime-local"
-                  className={inputClass}
+                <GlassDatePicker
+                  includeTime
+                  defaultTime="09:00"
+                  aria-label="Requested start date and time"
+                  placeholder="New start date & time"
                   value={modForm.startTime}
-                  onChange={(e) => setModForm({ ...modForm, startTime: e.target.value })}
-                  required
+                  rangeFrom={modForm.startTime}
+                  rangeTo={modForm.endTime}
+                  onChange={(next) => setModForm({ ...modForm, startTime: next })}
+                  className="w-full text-xs"
                 />
-                <input
-                  type="datetime-local"
-                  className={inputClass}
+                <GlassDatePicker
+                  includeTime
+                  defaultTime="11:00"
+                  aria-label="Requested end date and time"
+                  placeholder="New end date & time"
                   value={modForm.endTime}
-                  onChange={(e) => setModForm({ ...modForm, endTime: e.target.value })}
-                  required
+                  rangeFrom={modForm.startTime}
+                  rangeTo={modForm.endTime}
+                  onChange={(next) => setModForm({ ...modForm, endTime: next })}
+                  className="w-full text-xs"
                 />
               </div>
               <input
@@ -1195,6 +1226,8 @@ export function UserProfileExtras({
           </SurfaceCard>
         </div>
       )}
+        </motion.div>
+      </AnimatePresence>
     </div>
   );
 }

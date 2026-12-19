@@ -1,4 +1,5 @@
 import React, { startTransition, useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Bar,
   BarChart,
@@ -37,7 +38,6 @@ import {
   Edit,
   Trash2,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
 import { ApiError, apiRequest, getAuthHeaders } from '../../services/api';
 import { supabase } from '../../lib/supabase';
 import { PlateBadge } from '../../components/PlateBadge';
@@ -63,7 +63,7 @@ import { useLiveLocationMetrics } from '../../hooks/useLiveLocationMetrics';
 import { RoiPlateStrip, type RoiDetection } from './RoiPlateStrip';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { useAuth } from '../../context/AuthContext';
-import { CameraRecord, CctvEventRecord, LocationSummary, ParkingSlot, ParkingZone, VideoScanJobRecord } from '../../types/slotix';
+import { CameraRecord, CctvEventRecord, LocationSummary, ParkingSlot, ParkingZone } from '../../types/slotix';
 import { formatRelativeTime } from '../../utils/format';
 import { ManagerFeedbackPanel, ManagerTimePanel } from './ManagerOpsPanels';
 import { ManagerSettingsPanel } from './ManagerSettingsPanel';
@@ -75,8 +75,8 @@ import {
   DEMO_MANAGER_OPS,
 } from '../../lib/demoData';
 import { VideoInfoPanel } from './VideoInfoPanel';
-import { VideoJobStatusBadge } from './VideoJobStatusBadge';
-import { StaggerView } from '../../components/StaggerView';
+import { GlassSelect } from '../../components/GlassSelect';
+import { StaggerView, TAB_CONTAINER_TRANSITION } from '../../components/StaggerView';
 import {
   ManagerAnalyticsSnapshot,
   ManagerDashboardPanels,
@@ -235,18 +235,19 @@ function PlateBulkDeleteControl({
       </div>
       {open && (
         <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-[#262932] bg-[#13151b] p-2">
-          <label className="flex items-center gap-1 text-[#cbd5e1]">
-            Mode
-            <select
+          <div className="flex items-center gap-1 text-[#cbd5e1]">
+            <span>Mode</span>
+            <GlassSelect
+              aria-label="Bulk delete mode"
               value={mode}
               onChange={(e) => setMode(e.target.value as BulkDeleteMode)}
-              className="h-6 rounded border border-[#2e323c] bg-[#090a0d] px-1.5 text-[10px] text-[#f8fafc]"
+              className="h-7 min-w-[140px] text-[10.5px]"
             >
               <option value="first">First N</option>
               <option value="last">Last N</option>
               <option value="range">Range (From # to #)</option>
-            </select>
-          </label>
+            </GlassSelect>
+          </div>
           {mode === 'first' && (
             <label className="flex items-center gap-1 text-[#cbd5e1]">
               First N
@@ -801,105 +802,6 @@ export function ManagerWorkspace({
       window.clearTimeout(timer);
     };
   }, [demoMode, section, selectedLocId, plateApiParams]);
-
-  // Refresh the live feed after a remote Storage video scan completes.
-  const handleVideoJobComplete = useCallback(() => {
-    if (demoMode || !selectedLocId) return;
-    window.dispatchEvent(new CustomEvent('slotix:telemetry-sync'));
-    const params = new URLSearchParams({ limit: '100', locationId: String(selectedLocId) });
-    if (plateApiParams) {
-      const extra = new URLSearchParams(plateApiParams);
-      extra.forEach((value, key) => params.set(key, value));
-    }
-    void apiRequest<{ events: CctvEventRecord[]; total?: number }>(
-      `/api/cctv-events?${params.toString()}`
-    )
-      .then((res) => {
-        startTransition(() => {
-          setCctvEvents(res.events);
-          setCctvTotal(res.total ?? res.events.length);
-        });
-      })
-      .catch(() => undefined);
-    if (selectedCameraId) {
-      const camFilter = plateApiParams ? `&${plateApiParams}` : '';
-      void apiRequest<{ events: CctvEventRecord[]; total?: number }>(
-        `/api/cctv-events?cameraId=${selectedCameraId}&limit=100${camFilter}`
-      )
-        .then((res) => {
-          startTransition(() => {
-            setCameraEvents(res.events);
-            setCameraTotal(res.total ?? res.events.length);
-          });
-        })
-        .catch(() => undefined);
-    }
-  }, [demoMode, selectedLocId, selectedCameraId, plateApiParams]);
-
-  // Poll upload job badges while any video is queued or scanning. On a
-  // processing -> completed change, refresh cctv_events and live metrics.
-  const activeVideoJobKey = cameras
-    .filter(
-      (cam) =>
-        cam.latestVideoJob &&
-        (cam.latestVideoJob.status === 'queued' || cam.latestVideoJob.status === 'processing')
-    )
-    .map((cam) => `${cam.id}:${cam.latestVideoJob?.status}`)
-    .sort()
-    .join(',');
-  const videoJobStatusRef = React.useRef<Record<number, string>>({});
-  useEffect(() => {
-    const map: Record<number, string> = {};
-    for (const cam of cameras) {
-      if (cam.latestVideoJob) map[cam.id] = cam.latestVideoJob.status;
-    }
-    videoJobStatusRef.current = map;
-  }, [cameras]);
-  useEffect(() => {
-    if (demoMode || section !== 'cctv' || !selectedLocId || !activeVideoJobKey) return;
-    let cancelled = false;
-    let timer: number | null = null;
-    const poll = async () => {
-      if (!cancelled && document.visibilityState === 'visible') {
-        try {
-          const res = await apiRequest<{ jobs: VideoScanJobRecord[] }>(
-            `/api/cameras/video-jobs?locationId=${selectedLocId}`
-          );
-          if (cancelled) return;
-          const byCamera = new Map<number, VideoScanJobRecord>();
-          for (const job of res.jobs ?? []) byCamera.set(job.cameraId, job);
-          const previous = videoJobStatusRef.current;
-          const next: Record<number, string> = { ...previous };
-          let completedAny = false;
-          for (const job of res.jobs ?? []) {
-            const before = previous[job.cameraId];
-            next[job.cameraId] = job.status;
-            if ((before === 'queued' || before === 'processing') && job.status === 'completed') {
-              completedAny = true;
-            }
-          }
-          videoJobStatusRef.current = next;
-          startTransition(() => {
-            setCameras((prev) =>
-              prev.map((cam) => {
-                const job = byCamera.get(cam.id);
-                return job ? { ...cam, latestVideoJob: job, hasVideo: true } : cam;
-              })
-            );
-          });
-          if (completedAny) handleVideoJobComplete();
-        } catch {
-          // Keep the last known job state; retry on the next tick.
-        }
-      }
-      if (!cancelled) timer = window.setTimeout(() => { void poll(); }, 2_000);
-    };
-    timer = window.setTimeout(() => { void poll(); }, 1_500);
-    return () => {
-      cancelled = true;
-      if (timer !== null) window.clearTimeout(timer);
-    };
-  }, [demoMode, section, selectedLocId, activeVideoJobKey, handleVideoJobComplete]);
 
   // True while at least one assigned camera is enabled for scanning, or the
   // ANPR worker reports a live stream. Used to start the live plate poll.
@@ -1535,8 +1437,16 @@ export function ManagerWorkspace({
           )}
         </div>
 
-        {/* Each tab fades in on its own; the header stays mounted for instant clicks. */}
-        <StaggerView key={section} className="space-y-5">
+        {/* Each tab slides up on switch; the header stays mounted for instant clicks. */}
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={section}
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={TAB_CONTAINER_TRANSITION}
+            className="space-y-5"
+          >
         {/* 1. LOCATION DASHBOARD */}
         {section === 'dashboard' && !dashboard && loading && <DashboardSkeleton />}
 
@@ -1559,7 +1469,7 @@ export function ManagerWorkspace({
           <DashboardSkeleton />
         )}
         {section === 'cctv' && (!loading || cameras.length > 0 || cctvEvents.length > 0) && (
-          <div className="space-y-5">
+          <StaggerView className="space-y-5">
             {/* Live slot summary for the active facility only. */}
             {!demoMode && slotCapacity && slotCapacity.locationId === selectedLocId && (
               <div className="rounded-xl border border-[#262932] bg-[#13151b] px-4 py-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
@@ -1587,14 +1497,8 @@ export function ManagerWorkspace({
               {/* Camera List */}
               <div className="min-w-0 space-y-4 xl:order-2">
                 {selectedCamera &&
-                  (selectedCamera.sourceType === 'video' || selectedCamera.latestVideoJob) &&
-                  (selectedCamera.videoOriginalName || selectedCamera.latestVideoJob) && (
-                    <VideoInfoPanel
-                      cameraId={selectedCamera.id}
-                      initialJob={selectedCamera.latestVideoJob}
-                      onJobComplete={handleVideoJobComplete}
-                    />
-                  )}
+                  selectedCamera.sourceType === 'video' &&
+                  selectedCamera.videoOriginalName && <VideoInfoPanel cameraId={selectedCamera.id} />}
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-semibold text-white flex items-center gap-1.5">
                     <Camera className="w-4 h-4 text-[#e07a5f]" />
@@ -1693,12 +1597,13 @@ export function ManagerWorkspace({
                             required
                           />
                         </label>
-                        <label className="space-y-1">
-                          <span className="text-[11px] text-[#94a3b8]">Location</span>
-                          <select
+                        <div className="space-y-1">
+                          <span className="block text-[11px] text-[#94a3b8]">Location</span>
+                          <GlassSelect
+                            aria-label="Location"
                             value={newCamera.locationId}
                             onChange={(e) => setNewCamera({ ...newCamera, locationId: e.target.value })}
-                            className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-xs text-[#f8fafc]"
+                            className="w-full text-xs"
                           >
                             <option value="">Select location...</option>
                             {locationChoices.map((loc) => (
@@ -1706,8 +1611,8 @@ export function ManagerWorkspace({
                                 {loc.name}
                               </option>
                             ))}
-                          </select>
-                        </label>
+                          </GlassSelect>
+                        </div>
                       </div>
                       <label className="space-y-1">
                         <span className="text-[11px] text-[#94a3b8]">
@@ -1785,12 +1690,13 @@ export function ManagerWorkspace({
                           </label>
                         </div>
                       )}
-                      <label className="space-y-1">
-                        <span className="text-[11px] text-[#94a3b8]">Zone (Optional)</span>
-                        <select
+                      <div className="space-y-1">
+                        <span className="block text-[11px] text-[#94a3b8]">Zone (Optional)</span>
+                        <GlassSelect
+                          aria-label="Zone (Optional)"
                           value={newCamera.zoneId}
                           onChange={(e) => setNewCamera({ ...newCamera, zoneId: e.target.value })}
-                          className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-xs text-[#f8fafc]"
+                          className="w-full text-xs"
                         >
                           <option value="">No zone</option>
                           {zones.map((zone) => (
@@ -1798,11 +1704,12 @@ export function ManagerWorkspace({
                               {zone.name} · {zone.floor}
                             </option>
                           ))}
-                        </select>
-                      </label>
-                      <label className="space-y-1">
-                        <span className="text-[11px] text-[#94a3b8]">Detection direction</span>
-                        <select
+                        </GlassSelect>
+                      </div>
+                      <div className="space-y-1">
+                        <span className="block text-[11px] text-[#94a3b8]">Detection direction</span>
+                        <GlassSelect
+                          aria-label="Detection direction"
                           value={newCamera.direction}
                           onChange={(e) =>
                             setNewCamera({
@@ -1810,17 +1717,17 @@ export function ManagerWorkspace({
                               direction: e.target.value as 'entry' | 'exit' | 'both',
                             })
                           }
-                          className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-xs text-[#f8fafc]"
+                          className="w-full text-xs"
                         >
                           <option value="both">Both (plate read only)</option>
                           <option value="entry">IN — Entry camera (opens sessions)</option>
                           <option value="exit">OUT — Exit camera (closes sessions)</option>
-                        </select>
+                        </GlassSelect>
                         <p className="text-[10px] text-[#64748b]">
                           Automatic entry/exit requires a single-direction camera. A bidirectional
                           camera records plate reads for operator review instead of guessing movement.
                         </p>
-                      </label>
+                      </div>
                       <label className="flex items-center gap-2">
                         <input
                           type="checkbox"
@@ -1912,7 +1819,6 @@ export function ManagerWorkspace({
                                   </span>
                                 );
                               })()}
-                              <VideoJobStatusBadge job={cam.latestVideoJob} />
                             </div>
                             <div className="font-mono text-[10px] text-[#64748b] mt-0.5 truncate">
                               {cam.sourceType === 'video'
@@ -2030,9 +1936,10 @@ export function ManagerWorkspace({
                                 className="w-full rounded-lg bg-[#090a0d] border border-[#2e323c] px-2.5 py-1.5 text-[11px] text-[#f8fafc]"
                               />
                             </label>
-                            <label className="space-y-1">
-                              <span className="text-[10px] text-[#94a3b8]">Source type</span>
-                              <select
+                            <div className="space-y-1">
+                              <span className="block text-[10px] text-[#94a3b8]">Source type</span>
+                              <GlassSelect
+                                aria-label="Source type"
                                 value={cameraEdit.sourceType}
                                 onChange={(e) =>
                                   setCameraEdit({
@@ -2041,12 +1948,12 @@ export function ManagerWorkspace({
                                     source: '',
                                   })
                                 }
-                                className="w-full rounded-lg bg-[#090a0d] border border-[#2e323c] px-2.5 py-1.5 text-[11px] text-[#f8fafc]"
+                                className="w-full text-[11px]"
                               >
                                 <option value="rtsp">RTSP stream</option>
                                 <option value="video">Video file / uploaded video</option>
-                              </select>
-                            </label>
+                              </GlassSelect>
+                            </div>
                           </div>
                           <label className="block space-y-1">
                             <span className="text-[10px] text-[#94a3b8]">
@@ -2114,9 +2021,10 @@ export function ManagerWorkspace({
                             </label>
                           )}
                           <div className="grid grid-cols-2 gap-2">
-                            <label className="space-y-1">
-                              <span className="text-[10px] text-[#94a3b8]">Detection direction</span>
-                              <select
+                            <div className="space-y-1">
+                              <span className="block text-[10px] text-[#94a3b8]">Detection direction</span>
+                              <GlassSelect
+                                aria-label="Detection direction"
                                 value={cameraEdit.direction}
                                 onChange={(e) =>
                                   setCameraEdit({
@@ -2124,13 +2032,13 @@ export function ManagerWorkspace({
                                     direction: e.target.value as 'entry' | 'exit' | 'both',
                                   })
                                 }
-                                className="w-full rounded-lg bg-[#090a0d] border border-[#2e323c] px-2.5 py-1.5 text-[11px] text-[#f8fafc]"
+                                className="w-full text-[11px]"
                               >
                                 <option value="both">Both (plate read)</option>
                                 <option value="entry">Entry (IN)</option>
                                 <option value="exit">Exit (OUT)</option>
-                              </select>
-                            </label>
+                              </GlassSelect>
+                            </div>
                             <label className="flex items-center gap-2 self-end pb-1.5">
                               <input
                                 type="checkbox"
@@ -2789,7 +2697,7 @@ export function ManagerWorkspace({
                 </div>
               </>
             )}
-          </div>
+          </StaggerView>
         )}
 
         {/* 5. TIME MONITORING */}
@@ -2808,7 +2716,8 @@ export function ManagerWorkspace({
 
         {/* 7. SETTINGS & PROFILE */}
         {section === 'settings' && <ManagerSettingsPanel />}
-        </StaggerView>
+          </motion.div>
+        </AnimatePresence>
       </main>
     </div>
   );

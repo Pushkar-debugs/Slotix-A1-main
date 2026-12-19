@@ -32,6 +32,9 @@ import {
 } from '../../components/ui/SlotixUI';
 import { formatDateTime } from '../../utils/format';
 import { HoldToDelete } from '../../components/HoldToDelete';
+import { GlassDatePicker, GlassTimePicker } from '../../components/GlassDateRangePicker';
+import { GlassSelect } from '../../components/GlassSelect';
+import { StaggerView } from '../../components/StaggerView';
 
 const inputClass =
   'w-full rounded-lg border border-[#2e323c] bg-[#13151b] px-3 py-2 text-xs text-[#f8fafc] outline-none focus:border-[#e07a5f]';
@@ -493,13 +496,23 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
   const addClosure = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!locationId) return;
+    if (!closureForm.startsAt || !closureForm.endsAt) {
+      notify('Select both closure start and end date/time.', 'error');
+      return;
+    }
+    const startDt = new Date(closureForm.startsAt);
+    const endDt = new Date(closureForm.endsAt);
+    if (Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime()) || endDt <= startDt) {
+      notify('Closure end time must be after start time.', 'error');
+      return;
+    }
     setBusy('closure');
     try {
       await parkingData.createClosure(
         Number(locationId),
         {
-          startsAt: new Date(closureForm.startsAt).toISOString(),
-          endsAt: new Date(closureForm.endsAt).toISOString(),
+          startsAt: startDt.toISOString(),
+          endsAt: endDt.toISOString(),
           reason: closureForm.reason,
           zoneId: closureForm.zoneId ? Number(closureForm.zoneId) : null,
         },
@@ -712,7 +725,7 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
   const availableSlots = slots.filter((slot) => slot.operationalStatus === 'available').length;
 
   return (
-    <div className="space-y-5">
+    <StaggerView className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-[11px] text-[#94a3b8]">
           Set up the selected facility: details, hours, closures, zones, slots, categories and
@@ -747,8 +760,8 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
         }
       >
         <div className="flex flex-wrap items-center gap-3">
-          <select
-            className={`${inputClass} max-w-md`}
+          <GlassSelect
+            className="w-full max-w-md text-xs"
             value={locationId}
             onChange={(event) => {
               setLocationId(event.target.value);
@@ -763,7 +776,7 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                 {option.name} ({option.code})
               </option>
             ))}
-          </select>
+          </GlassSelect>
           {selected && (
             <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#94a3b8]">
               <StatusPill tone={selected.status === 'active' ? 'emerald' : 'rose'}>
@@ -883,17 +896,18 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                   placeholder="+91 98765 43210"
                 />
               </label>
-              <label>
+              <div>
                 <span className={labelClass}>Status</span>
-                <select
-                  className={inputClass}
+                <GlassSelect
+                  aria-label="Facility status"
+                  className="w-full text-xs"
                   value={facilityForm.status}
                   onChange={(e) => setFacilityForm({ ...facilityForm, status: e.target.value })}
                 >
                   <option value="active">Active</option>
                   <option value="inactive">Inactive</option>
-                </select>
-              </label>
+                </GlassSelect>
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {facilityDrawer === 'add' ? (
@@ -954,26 +968,28 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
               </label>
 
               <div className="grid gap-2 rounded-lg border border-[#262932] bg-[#13151b] p-2.5 sm:grid-cols-[1fr_1fr_auto]">
-                <label>
+                <div>
                   <span className={labelClass}>Opening time</span>
-                  <input
-                    type="time"
-                    className={inputClass}
+                  <GlassTimePicker
+                    compact
+                    className="w-full text-xs"
                     value={bulkHours.openTime}
                     disabled={isOpen247}
-                    onChange={(e) => setBulkHours({ ...bulkHours, openTime: e.target.value })}
+                    aria-label="Bulk opening time"
+                    onChange={(next) => setBulkHours({ ...bulkHours, openTime: next })}
                   />
-                </label>
-                <label>
+                </div>
+                <div>
                   <span className={labelClass}>Closing time</span>
-                  <input
-                    type="time"
-                    className={inputClass}
+                  <GlassTimePicker
+                    compact
+                    className="w-full text-xs"
                     value={bulkHours.closeTime}
                     disabled={isOpen247}
-                    onChange={(e) => setBulkHours({ ...bulkHours, closeTime: e.target.value })}
+                    aria-label="Bulk closing time"
+                    onChange={(next) => setBulkHours({ ...bulkHours, closeTime: next })}
                   />
-                </label>
+                </div>
                 <div className="flex items-end">
                   <ActionButton
                     type="button"
@@ -1016,20 +1032,20 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                         </span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <input
-                          type="time"
-                          className={inputClass}
+                        <GlassTimePicker
+                          compact
+                          className="flex-1 text-xs"
                           value={row.openTime}
                           disabled={row.isClosed || isOpen247}
-                          onChange={(e) => updateHourRow(dayOfWeek, { openTime: e.target.value })}
+                          onChange={(next) => updateHourRow(dayOfWeek, { openTime: next })}
                           aria-label={`${DAY_NAMES[dayOfWeek]} opening time`}
                         />
-                        <input
-                          type="time"
-                          className={inputClass}
+                        <GlassTimePicker
+                          compact
+                          className="flex-1 text-xs"
                           value={row.closeTime}
                           disabled={row.isClosed || isOpen247}
-                          onChange={(e) => updateHourRow(dayOfWeek, { closeTime: e.target.value })}
+                          onChange={(next) => updateHourRow(dayOfWeek, { closeTime: next })}
                           aria-label={`${DAY_NAMES[dayOfWeek]} closing time`}
                         />
                       </div>
@@ -1052,45 +1068,73 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                 <CalendarOff className="w-3.5 h-3.5 text-amber-400" /> Temporary closures
               </h3>
               <form onSubmit={addClosure} className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
-                <label>
+                <div>
                   <span className={labelClass}>Reason</span>
-                  <input
-                    className={inputClass}
-                    list="slotix-closure-reasons"
-                    value={closureForm.reason}
-                    onChange={(e) => setClosureForm({ ...closureForm, reason: e.target.value })}
-                    placeholder="Maintenance / Festival / VIP Event"
-                  />
-                  <datalist id="slotix-closure-reasons">
+                  <GlassSelect
+                    aria-label="Closure reason"
+                    className="w-full text-xs"
+                    value={
+                      CLAIM_REASONS.slice(0, -1).includes(closureForm.reason)
+                        ? closureForm.reason
+                        : 'Other'
+                    }
+                    onChange={(e) =>
+                      setClosureForm({
+                        ...closureForm,
+                        reason: e.target.value === 'Other' ? '' : e.target.value,
+                      })
+                    }
+                  >
                     {CLAIM_REASONS.map((reason) => (
-                      <option key={reason} value={reason} />
+                      <option key={reason} value={reason}>
+                        {reason}
+                      </option>
                     ))}
-                  </datalist>
-                </label>
-                <label>
+                  </GlassSelect>
+                  {!CLAIM_REASONS.slice(0, -1).includes(closureForm.reason) && (
+                    <input
+                      className={`${inputClass} mt-1.5`}
+                      value={closureForm.reason}
+                      onChange={(e) => setClosureForm({ ...closureForm, reason: e.target.value })}
+                      placeholder="Custom closure reason..."
+                    />
+                  )}
+                </div>
+                <div>
                   <span className={labelClass}>Start</span>
-                  <input
-                    type="datetime-local"
-                    className={inputClass}
+                  <GlassDatePicker
+                    includeTime
+                    compact
+                    defaultTime="09:00"
+                    aria-label="Closure start date and time"
+                    placeholder="Start date & time"
+                    className="w-full text-xs"
                     value={closureForm.startsAt}
-                    onChange={(e) => setClosureForm({ ...closureForm, startsAt: e.target.value })}
-                    required
+                    rangeFrom={closureForm.startsAt}
+                    rangeTo={closureForm.endsAt}
+                    onChange={(next) => setClosureForm({ ...closureForm, startsAt: next })}
                   />
-                </label>
-                <label>
+                </div>
+                <div>
                   <span className={labelClass}>End</span>
-                  <input
-                    type="datetime-local"
-                    className={inputClass}
+                  <GlassDatePicker
+                    includeTime
+                    compact
+                    defaultTime="18:00"
+                    aria-label="Closure end date and time"
+                    placeholder="End date & time"
+                    className="w-full text-xs"
                     value={closureForm.endsAt}
-                    onChange={(e) => setClosureForm({ ...closureForm, endsAt: e.target.value })}
-                    required
+                    rangeFrom={closureForm.startsAt}
+                    rangeTo={closureForm.endsAt}
+                    onChange={(next) => setClosureForm({ ...closureForm, endsAt: next })}
                   />
-                </label>
-                <label>
+                </div>
+                <div>
                   <span className={labelClass}>Applies to</span>
-                  <select
-                    className={inputClass}
+                  <GlassSelect
+                    aria-label="Closure applies to"
+                    className="w-full text-xs"
                     value={closureForm.zoneId}
                     onChange={(e) => setClosureForm({ ...closureForm, zoneId: e.target.value })}
                   >
@@ -1100,8 +1144,8 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                         {zone.name} ({zone.floor})
                       </option>
                     ))}
-                  </select>
-                </label>
+                  </GlassSelect>
+                </div>
                 <div className="flex items-end">
                   <ActionButton type="submit" size="sm" disabled={busy === 'closure'}>
                     <Plus className="w-3.5 h-3.5" /> Schedule closure
@@ -1204,17 +1248,18 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                   onChange={(e) => setZoneForm({ ...zoneForm, rate: e.target.value })}
                 />
               </label>
-              <label>
+              <div>
                 <span className={labelClass}>Status</span>
-                <select
-                  className={inputClass}
+                <GlassSelect
+                  aria-label="New zone status"
+                  className="w-full text-xs"
                   value={zoneForm.status}
                   onChange={(e) => setZoneForm({ ...zoneForm, status: e.target.value })}
                 >
                   <option value="open">Open</option>
                   <option value="closed">Closed</option>
-                </select>
-              </label>
+                </GlassSelect>
+              </div>
               <div className="flex items-end">
                 <ActionButton type="submit" size="sm" disabled={busy === 'zone'}>
                   <Plus className="w-3.5 h-3.5" /> Add zone
@@ -1284,17 +1329,18 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                             onChange={(e) => setZoneDraft({ ...zoneDraft, rate: e.target.value })}
                           />
                         </label>
-                        <label>
+                        <div>
                           <span className={labelClass}>Status</span>
-                          <select
-                            className={inputClass}
+                          <GlassSelect
+                            aria-label="Edit zone status"
+                            className="w-full text-xs"
                             value={zoneDraft.status}
                             onChange={(e) => setZoneDraft({ ...zoneDraft, status: e.target.value })}
                           >
                             <option value="open">Open</option>
                             <option value="closed">Closed</option>
-                          </select>
-                        </label>
+                          </GlassSelect>
+                        </div>
                         <label>
                           <span className={labelClass}>Description</span>
                           <input
@@ -1399,10 +1445,11 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                   required
                 />
               </label>
-              <label>
+              <div>
                 <span className={labelClass}>Vehicle type</span>
-                <select
-                  className={inputClass}
+                <GlassSelect
+                  aria-label="New category vehicle type"
+                  className="w-full text-xs"
                   value={categoryForm.vehicleType}
                   onChange={(e) => setCategoryForm({ ...categoryForm, vehicleType: e.target.value })}
                 >
@@ -1410,8 +1457,8 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                   <option value="suv">Four wheeler (SUV)</option>
                   <option value="motorcycle">Two wheeler</option>
                   <option value="any">Any vehicle</option>
-                </select>
-              </label>
+                </GlassSelect>
+              </div>
               <label>
                 <span className={labelClass}>Hourly rate (₹)</span>
                 <input
@@ -1478,8 +1525,8 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                           onChange={(e) => setCategoryDraft({ ...categoryDraft, name: e.target.value })}
                           aria-label="Category name"
                         />
-                        <select
-                          className={inputClass}
+                        <GlassSelect
+                          className="w-full text-xs"
                           value={categoryDraft.vehicleType}
                           onChange={(e) =>
                             setCategoryDraft({ ...categoryDraft, vehicleType: e.target.value })
@@ -1490,7 +1537,7 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                           <option value="suv">Four wheeler (SUV)</option>
                           <option value="motorcycle">Two wheeler</option>
                           <option value="any">Any vehicle</option>
-                        </select>
+                        </GlassSelect>
                         <input
                           className={inputClass}
                           type="number"
@@ -1641,25 +1688,26 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                           required
                         />
                       </label>
-                      <label>
+                      <div>
                         <span className={labelClass}>Zone</span>
-                        <select
-                          className={inputClass}
+                        <GlassSelect
+                          aria-label="Manual slot zone"
+                          className="w-full text-xs"
                           value={manualSlot.zoneId}
                           onChange={(e) => setManualSlot({ ...manualSlot, zoneId: e.target.value })}
-                          required
                         >
                           {zones.map((zone) => (
                             <option key={zone.id} value={zone.id}>
                               {zone.name}
                             </option>
                           ))}
-                        </select>
-                      </label>
-                      <label>
+                        </GlassSelect>
+                      </div>
+                      <div>
                         <span className={labelClass}>Category</span>
-                        <select
-                          className={inputClass}
+                        <GlassSelect
+                          aria-label="Manual slot category"
+                          className="w-full text-xs"
                           value={manualSlot.categoryId}
                           onChange={(e) =>
                             setManualSlot({ ...manualSlot, categoryId: e.target.value })
@@ -1671,20 +1719,21 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                               {category.name}
                             </option>
                           ))}
-                        </select>
-                      </label>
-                      <label>
+                        </GlassSelect>
+                      </div>
+                      <div>
                         <span className={labelClass}>Initial status</span>
-                        <select
-                          className={inputClass}
+                        <GlassSelect
+                          aria-label="Manual slot initial status"
+                          className="w-full text-xs"
                           value={manualSlot.status}
                           onChange={(e) => setManualSlot({ ...manualSlot, status: e.target.value })}
                         >
                           <option value="available">Available</option>
                           <option value="reserved">Reserved</option>
                           <option value="maintenance">Maintenance</option>
-                        </select>
-                      </label>
+                        </GlassSelect>
+                      </div>
                     </div>
                     <ActionButton type="submit" size="sm" disabled={busy === 'slot-manual'}>
                       <Plus className="w-3.5 h-3.5" /> Add slot
@@ -1697,21 +1746,21 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                   >
                     <h3 className="text-xs font-semibold text-[#cbd5e1]">Bulk generate slots</h3>
                     <div className="grid gap-2 sm:grid-cols-3">
-                      <label>
+                      <div>
                         <span className={labelClass}>Zone</span>
-                        <select
-                          className={inputClass}
+                        <GlassSelect
+                          aria-label="Bulk slot zone"
+                          className="w-full text-xs"
                           value={bulkSlot.zoneId}
                           onChange={(e) => setBulkSlot({ ...bulkSlot, zoneId: e.target.value })}
-                          required
                         >
                           {zones.map((zone) => (
                             <option key={zone.id} value={zone.id}>
                               {zone.name}
                             </option>
                           ))}
-                        </select>
-                      </label>
+                        </GlassSelect>
+                      </div>
                       <label>
                         <span className={labelClass}>Prefix</span>
                         <input
@@ -1721,10 +1770,11 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                           placeholder="A-"
                         />
                       </label>
-                      <label>
+                      <div>
                         <span className={labelClass}>Category</span>
-                        <select
-                          className={inputClass}
+                        <GlassSelect
+                          aria-label="Bulk slot category"
+                          className="w-full text-xs"
                           value={bulkSlot.categoryId}
                           onChange={(e) => setBulkSlot({ ...bulkSlot, categoryId: e.target.value })}
                         >
@@ -1734,8 +1784,8 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                               {category.name}
                             </option>
                           ))}
-                        </select>
-                      </label>
+                        </GlassSelect>
+                      </div>
                       <label>
                         <span className={labelClass}>Start number</span>
                         <input
@@ -1758,18 +1808,19 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                           required
                         />
                       </label>
-                      <label>
+                      <div>
                         <span className={labelClass}>Status</span>
-                        <select
-                          className={inputClass}
+                        <GlassSelect
+                          aria-label="Bulk slot initial status"
+                          className="w-full text-xs"
                           value={bulkSlot.status}
                           onChange={(e) => setBulkSlot({ ...bulkSlot, status: e.target.value })}
                         >
                           <option value="available">Available</option>
                           <option value="reserved">Reserved</option>
                           <option value="maintenance">Maintenance</option>
-                        </select>
-                      </label>
+                        </GlassSelect>
+                      </div>
                     </div>
                     <p className="text-[10px] text-[#64748b]">
                       Creates {bulkSlot.prefix}
@@ -1786,8 +1837,8 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                 <div className="rounded-lg border border-[#262932] bg-[#13151b] p-3 space-y-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-xs font-semibold text-[#cbd5e1]">Slot grid</h3>
-                    <select
-                      className={`${inputClass} max-w-[220px]`}
+                    <GlassSelect
+                      className="w-full max-w-[220px] text-xs"
                       value={gridZoneId}
                       onChange={(e) => setGridZoneId(e.target.value)}
                       aria-label="Slot grid zone"
@@ -1798,7 +1849,7 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                           {zone.name} ({zone.totalSlots})
                         </option>
                       ))}
-                    </select>
+                    </GlassSelect>
                     <span className="text-[10px] text-[#64748b]">
                       Click a slot to toggle Available / Maintenance. Use × to delete.
                     </span>
@@ -1868,8 +1919,8 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                           <span className="w-20 font-mono text-[#e07a5f]">{slot.slotCode}</span>
                           <span className="w-20 text-[#94a3b8]">{slot.vehicleType}</span>
                           <span className="w-24 text-[#94a3b8]">{slot.operationalStatus}</span>
-                          <select
-                            className={`${inputClass} max-w-[220px]`}
+                          <GlassSelect
+                            className="w-full max-w-[220px] text-xs"
                             value={slot.categoryId ? String(slot.categoryId) : ''}
                             onChange={(e) => void assignSlotCategory(slot, e.target.value)}
                             disabled={busy === `slot-${slot.id}`}
@@ -1881,7 +1932,7 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                                 {category.name}
                               </option>
                             ))}
-                          </select>
+                          </GlassSelect>
                           <HoldToDelete
                             onConfirm={() => void deleteSlot(slot)}
                             busy={busy === `slot-${slot.id}`}
@@ -1909,16 +1960,17 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
               </div>
             </div>
             <form onSubmit={savePricing} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              <label>
+              <div>
                 <span className={labelClass}>Currency</span>
-                <select
-                  className={inputClass}
+                <GlassSelect
+                  aria-label="Currency"
+                  className="w-full text-xs"
                   value={pricing.currency}
                   onChange={(e) => setPricing({ ...pricing, currency: e.target.value })}
                 >
                   <option value="INR">₹ INR</option>
-                </select>
-              </label>
+                </GlassSelect>
+              </div>
               <label>
                 <span className={labelClass}>Grace period (minutes)</span>
                 <input
@@ -1950,7 +2002,7 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                   onChange={(e) => setPricing({ ...pricing, minDuration: e.target.value })}
                 />
               </label>
-              <label>
+              <div>
                 <span className={labelClass}>Advance booking window</span>
                 <div className="flex gap-2">
                   <input
@@ -1960,16 +2012,17 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
                     value={pricing.advanceWindow}
                     onChange={(e) => setPricing({ ...pricing, advanceWindow: e.target.value })}
                   />
-                  <select
-                    className={`${inputClass} max-w-[110px]`}
+                  <GlassSelect
+                    aria-label="Advance booking window unit"
+                    className="w-full max-w-[115px] text-xs"
                     value={pricing.advanceUnit}
                     onChange={(e) => setPricing({ ...pricing, advanceUnit: e.target.value })}
                   >
                     <option value="hours">hours</option>
                     <option value="days">days</option>
-                  </select>
+                  </GlassSelect>
                 </div>
-              </label>
+              </div>
               <label className="flex items-end gap-2 pb-1 text-[11px] text-[#cbd5e1]">
                 <input
                   type="checkbox"
@@ -1987,6 +2040,6 @@ export function AdminParkingConfigPanel({ locations }: { locations: LocationOpti
           </SurfaceCard>
         </>
       )}
-    </div>
+    </StaggerView>
   );
 }

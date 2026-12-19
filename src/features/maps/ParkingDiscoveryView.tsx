@@ -30,6 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
+import { GlassSelect } from '../../components/GlassSelect';
 import {
   ParkingLocation,
   RouteAlternativeSummary,
@@ -508,33 +509,35 @@ export function ParkingDiscoveryView({
 
         {showFilters && (
           <div className="pt-3 border-t border-[#262932]/80 grid grid-cols-2 gap-2.5 text-xs">
-            <label className="space-y-1">
-              <span className="text-[#94a3b8]">Availability</span>
-              <select
+            <div className="space-y-1">
+              <span className="block text-[#94a3b8]">Availability</span>
+              <GlassSelect
+                aria-label="Availability"
                 value={availabilityFilter}
                 onChange={(e) => setAvailabilityFilter(e.target.value)}
-                className="w-full rounded-md bg-[#13151b] border border-[#2e323c] px-2.5 py-1.5 text-[#f8fafc]"
+                className="w-full text-xs"
               >
                 <option value="all">All statuses</option>
                 <option value="available_only">Available now</option>
                 <option value="limited">Limited</option>
                 <option value="full">Full</option>
-              </select>
-            </label>
+              </GlassSelect>
+            </div>
 
-            <label className="space-y-1">
-              <span className="text-[#94a3b8]">Vehicle type</span>
-              <select
+            <div className="space-y-1">
+              <span className="block text-[#94a3b8]">Vehicle type</span>
+              <GlassSelect
+                aria-label="Vehicle type"
                 value={vehicleFilter}
                 onChange={(e) => setVehicleFilter(e.target.value)}
-                className="w-full rounded-md bg-[#13151b] border border-[#2e323c] px-2.5 py-1.5 text-[#f8fafc]"
+                className="w-full text-xs"
               >
                 <option value="all">All vehicles</option>
                 <option value="car">Car / Sedan</option>
                 <option value="suv">SUV / Crossover</option>
                 <option value="motorcycle">Motorcycle</option>
-              </select>
-            </label>
+              </GlassSelect>
+            </div>
 
             <label className="space-y-1">
               <span className="text-[#94a3b8]">Max ₹/hr</span>
@@ -545,25 +548,26 @@ export function ParkingDiscoveryView({
                 value={maxRateDollars}
                 onChange={(e) => setMaxRateDollars(e.target.value)}
                 placeholder="Any"
-                className="w-full rounded-md bg-[#13151b] border border-[#2e323c] px-2.5 py-1.5 text-[#f8fafc]"
+                className="w-full rounded-xl bg-[#13151B]/90 border border-[#2A2E39] px-3 py-1.5 text-[#f8fafc] focus:border-[#E07A5F]/60 focus:outline-none"
               />
             </label>
 
-            <label className="space-y-1">
-              <span className="text-[#94a3b8]">Radius (km)</span>
-              <select
+            <div className="space-y-1">
+              <span className="block text-[#94a3b8]">Radius (km)</span>
+              <GlassSelect
+                aria-label="Radius in km"
                 value={radiusKm}
                 onChange={(e) => setRadiusKm(e.target.value)}
                 disabled={!referenceCoords}
-                className="w-full rounded-md bg-[#13151b] border border-[#2e323c] px-2.5 py-1.5 text-[#f8fafc] disabled:opacity-45"
+                className="w-full text-xs"
               >
                 <option value="">Any distance</option>
                 <option value="1">Within 1 km</option>
                 <option value="3">Within 3 km</option>
                 <option value="10">Within 10 km</option>
                 <option value="25">Within 25 km</option>
-              </select>
-            </label>
+              </GlassSelect>
+            </div>
 
             <div className="col-span-2 flex items-center justify-between pt-1">
               <label className="flex items-center gap-2 text-[#cbd5e1] cursor-pointer">

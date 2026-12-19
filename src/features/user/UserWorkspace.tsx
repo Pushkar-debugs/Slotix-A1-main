@@ -25,6 +25,8 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
+import { GlassDatePicker } from '../../components/GlassDateRangePicker';
+import { GlassSelect } from '../../components/GlassSelect';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../components/Toast';
 import {
@@ -40,7 +42,7 @@ import { UpiPaymentPanel } from '../../components/UpiPaymentPanel';
 import { HoldToDelete } from '../../components/HoldToDelete';
 import { UserDashboardPanels, UserNotification } from '../dashboards/UserDashboardPanels';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
-import { StaggerView } from '../../components/StaggerView';
+import { StaggerCard, StaggerView, TAB_CONTAINER_TRANSITION } from '../../components/StaggerView';
 import { MorphActionButton } from '../../components/MorphActionButton';
 import {
   DEMO_USER_BOOKINGS,
@@ -576,10 +578,9 @@ export function UserWorkspace({
   const ActiveSectionIcon = sectionMeta[section].icon;
 
   return (
-    <div key={section} className="flex-1 flex flex-col min-h-[calc(100vh-57px)] bg-transparent slotix-page-in">
+    <div className="flex-1 flex flex-col min-h-[calc(100vh-57px)] bg-transparent">
       {/* Main Content (Spacious full-width workspace — navigation consolidated in primary AppShell sidebar) */}
       <main className="flex-1 w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-        <StaggerView key={section} className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2.5">
@@ -615,9 +616,18 @@ export function UserWorkspace({
           </div>
         </div>
 
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={section}
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={TAB_CONTAINER_TRANSITION}
+            className="space-y-6"
+          >
         {/* OVERVIEW & ACTIVE SESSIONS */}
         {section === 'overview' && (
-          <div className="space-y-6">
+          <StaggerView className="space-y-6">
             <UserDashboardPanels
               profileName={profile?.fullName || 'Driver'}
               vehiclesCount={vehicles.length}
@@ -912,12 +922,12 @@ export function UserWorkspace({
                 </div>
               )}
             </section>
-          </div>
+          </StaggerView>
         )}
 
         {/* BOOKINGS & HISTORY */}
         {section === 'bookings' && (
-          <div className="space-y-4">
+          <StaggerView className="space-y-4">
             <div>
               <h2 className="text-sm font-semibold text-[#cbd5e1]">Overall Booking</h2>
               <p className="mt-0.5 text-xs text-[#94a3b8]">
@@ -1061,12 +1071,13 @@ export function UserWorkspace({
                 </div>
               )}
             </div>
-          </div>
+          </StaggerView>
         )}
 
         {/* VEHICLES */}
         {section === 'vehicles' && (
-          <div className="grid lg:grid-cols-3 gap-6">
+          <StaggerView wrap={false} className="grid lg:grid-cols-3 gap-6">
+            <StaggerCard>
             <form
               onSubmit={handleAddVehicle}
               className="rounded-xl bg-[#13151b] border border-[#262932] p-5 space-y-3.5 h-fit"
@@ -1085,18 +1096,19 @@ export function UserWorkspace({
                   className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-white font-mono uppercase"
                 />
               </label>
-              <label className="block space-y-1 text-xs">
-                <span className="text-[#94a3b8]">Vehicle Type</span>
-                <select
+              <div className="space-y-1 text-xs">
+                <span className="block text-[#94a3b8]">Vehicle Type</span>
+                <GlassSelect
+                  aria-label="Vehicle Type"
                   value={vehicleType}
                   onChange={(e) => setVehicleType(e.target.value as 'car' | 'suv' | 'motorcycle')}
-                  className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-white"
+                  className="w-full text-xs"
                 >
                   <option value="car">Car / Sedan</option>
                   <option value="suv">SUV / Crossover</option>
                   <option value="motorcycle">Motorcycle</option>
-                </select>
-              </label>
+                </GlassSelect>
+              </div>
               <div className="grid grid-cols-2 gap-2.5 text-xs">
                 <label className="space-y-1">
                   <span className="text-[#94a3b8]">Make</span>
@@ -1138,8 +1150,9 @@ export function UserWorkspace({
                 className="w-full rounded-lg py-2.5"
               />
             </form>
+            </StaggerCard>
 
-            <div className="lg:col-span-2 rounded-xl bg-[#13151b] border border-[#262932] divide-y divide-[#262932]/80 h-fit">
+            <StaggerCard className="lg:col-span-2 rounded-xl bg-[#13151b] border border-[#262932] divide-y divide-[#262932]/80 h-fit">
               {vehicles.length === 0 ? (
                 <div className="p-8 text-center text-sm text-[#94a3b8]">
                   No vehicles registered yet. Add your first vehicle to speed up parking bookings.
@@ -1183,13 +1196,13 @@ export function UserWorkspace({
                   </div>
                 ))
               )}
-            </div>
-          </div>
+            </StaggerCard>
+          </StaggerView>
         )}
 
         {/* PAYMENTS & FINANCE */}
         {section === 'payments' && (
-          <div className="space-y-3">
+          <StaggerView className="space-y-3">
           <div className="flex items-center justify-between gap-2 rounded-lg border border-[#262932] bg-[#13151b] p-3 text-[11px] text-[#94a3b8]">
             <span>Pay with UPI / QR or Card(Razorpay) in INR (₹).</span>
             <span className="rounded-full border border-[#e07a5f]/25 bg-[#e07a5f]/10 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-[#e07a5f]">
@@ -1284,7 +1297,7 @@ export function UserWorkspace({
               </tbody>
             </table>
           </div>
-          </div>
+          </StaggerView>
         )}
 
         {/* PROFILE & SUPPORT */}
@@ -1352,7 +1365,8 @@ export function UserWorkspace({
             }
           />
         )}
-        </StaggerView>
+          </motion.div>
+        </AnimatePresence>
       </main>
 
       {/* QR Pass Modal */}
@@ -1518,26 +1532,32 @@ export function UserWorkspace({
               Slot availability is revalidated atomically inside PostgreSQL before applying your new
               schedule.
             </p>
-            <label className="block space-y-1 text-xs">
-              <span className="text-[#94a3b8]">Start Time</span>
-              <input
-                type="datetime-local"
-                required
+            <div className="space-y-1 text-xs">
+              <span className="block text-[#94a3b8]">Start Time</span>
+              <GlassDatePicker
+                includeTime
+                allowClear={false}
+                aria-label="Start Time"
                 value={modifyStart}
-                onChange={(e) => setModifyStart(e.target.value)}
-                className="w-full min-h-[42px] rounded-xl bg-[#1a1e28] border border-[#2e323c] px-3 py-2 text-[#f8fafc]"
+                rangeFrom={modifyStart}
+                rangeTo={modifyEnd}
+                onChange={(next) => setModifyStart(next)}
+                className="w-full min-h-[42px] text-xs"
               />
-            </label>
-            <label className="block space-y-1 text-xs">
-              <span className="text-[#94a3b8]">End Time</span>
-              <input
-                type="datetime-local"
-                required
+            </div>
+            <div className="space-y-1 text-xs">
+              <span className="block text-[#94a3b8]">End Time</span>
+              <GlassDatePicker
+                includeTime
+                allowClear={false}
+                aria-label="End Time"
                 value={modifyEnd}
-                onChange={(e) => setModifyEnd(e.target.value)}
-                className="w-full min-h-[42px] rounded-xl bg-[#1a1e28] border border-[#2e323c] px-3 py-2 text-[#f8fafc]"
+                rangeFrom={modifyStart}
+                rangeTo={modifyEnd}
+                onChange={(next) => setModifyEnd(next)}
+                className="w-full min-h-[42px] text-xs"
               />
-            </label>
+            </div>
             <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-2">
               <button
                 type="button"

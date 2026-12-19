@@ -25,6 +25,8 @@ import { SlideToPay } from '../../components/SlideToPay';
 import { DriveOffConfirm } from '../../components/DriveOffConfirm';
 import { BookingRecord, ParkingLocation, Vehicle } from '../../types/slotix';
 import { MorphActionButton } from '../../components/MorphActionButton';
+import { GlassDatePicker, GlassTimePicker } from '../../components/GlassDateRangePicker';
+import { GlassSelect } from '../../components/GlassSelect';
 import {
   openRazorpayTestCheckout,
   RazorpayOrderPublicData,
@@ -624,12 +626,13 @@ export function BookingModal({
                         ))}
                       </div>
                       {dayChoice === 'custom' && (
-                        <input
-                          type="date"
+                        <GlassDatePicker
                           value={customDate}
                           min={todayStr}
-                          onChange={(e) => setCustomDate(e.target.value)}
-                          className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-sm text-white"
+                          allowClear={false}
+                          aria-label="Booking custom date"
+                          onChange={(next) => next && setCustomDate(next)}
+                          className="w-full text-sm"
                         />
                       )}
                     </div>
@@ -664,11 +667,11 @@ export function BookingModal({
                         </button>
                       </div>
                       {entryMode === 'scheduled' && (
-                        <input
-                          type="time"
+                        <GlassTimePicker
                           value={scheduledTime}
-                          onChange={(e) => setScheduledTime(e.target.value)}
-                          className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-sm text-white"
+                          aria-label="Scheduled entry time"
+                          onChange={(next) => setScheduledTime(next)}
+                          className="w-full text-sm"
                         />
                       )}
                     </div>
@@ -725,17 +728,18 @@ export function BookingModal({
                           onChange={(e) => setNewPlate(e.target.value)}
                           className="rounded-md bg-[#13151b] border border-[#2e323c] px-3 py-2 text-white uppercase font-mono"
                         />
-                        <select
+                        <GlassSelect
+                          aria-label="Vehicle type"
                           value={newType}
                           onChange={(e) =>
                             setNewType(e.target.value as 'car' | 'suv' | 'motorcycle')
                           }
-                          className="rounded-md bg-[#13151b] border border-[#2e323c] px-3 py-2 text-white"
+                          className="w-full text-xs"
                         >
                           <option value="car">Car / Sedan</option>
                           <option value="suv">SUV</option>
                           <option value="motorcycle">Motorcycle</option>
-                        </select>
+                        </GlassSelect>
                         <input
                           required
                           placeholder="Make (e.g. Honda)"

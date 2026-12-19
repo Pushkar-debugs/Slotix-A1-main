@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Bar,
   BarChart,
@@ -39,6 +39,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useLiveLocationMetrics } from '../../hooks/useLiveLocationMetrics';
 import { DashboardSkeleton } from '../../components/ui/SlotixUI';
 import { HoldToDelete } from '../../components/HoldToDelete';
+import { GlassSelect } from '../../components/GlassSelect';
 import {
   PaymentRecord,
   SupportReport,
@@ -53,7 +54,7 @@ import { AvatarEditor } from '../../components/ProfileAvatar';
 import { UpiSettingsForm } from '../../components/UpiSettingsForm';
 import { VehicleEntryExitLogsPanel } from '../../components/VehicleEntryExitLogsPanel';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
-import { StaggerView } from '../../components/StaggerView';
+import { StaggerCard, StaggerView, TAB_CONTAINER_TRANSITION } from '../../components/StaggerView';
 import { MorphActionButton } from '../../components/MorphActionButton';
 import {
   DEMO_ADMIN_ASSIGNMENTS,
@@ -551,10 +552,9 @@ export function AdminWorkspace({
   );
 
   return (
-    <div key={section} className="flex-1 flex flex-col min-h-[calc(100vh-57px)] bg-transparent slotix-page-in">
+    <div className="flex-1 flex flex-col min-h-[calc(100vh-57px)] bg-transparent">
       {/* Main Content (Spacious full-width workspace — navigation consolidated in primary AppShell sidebar) */}
       <main className="flex-1 w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-        <StaggerView key={section} className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2.5">
@@ -582,6 +582,15 @@ export function AdminWorkspace({
           )}
         </div>
 
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={section}
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={TAB_CONTAINER_TRANSITION}
+            className="space-y-6"
+          >
         {/* 1. MAIN DASHBOARD */}
         {section === 'dashboard' && !dashboard && loading && <DashboardSkeleton />}
 
@@ -626,15 +635,16 @@ export function AdminWorkspace({
                     <td className="py-3 px-4 font-medium text-white">{u.fullName}</td>
                     <td className="py-3 px-4 text-[#cbd5e1] font-mono">{u.email}</td>
                     <td className="py-3 px-4">
-                      <select
+                      <GlassSelect
+                        aria-label={`Status for ${u.fullName}`}
                         disabled={busyKey === `user-${u.id}`}
                         value={u.status}
                         onChange={(e) => void handleUpdateUser(u.id, { status: e.target.value })}
-                        className="rounded bg-[#13151b] border border-[#2e323c] px-2.5 py-1 text-xs text-[#f8fafc] cursor-pointer"
+                        className="min-w-[130px] text-xs"
                       >
                         <option value="active">Active</option>
                         <option value="suspended">Suspended</option>
-                      </select>
+                      </GlassSelect>
                     </td>
                   </tr>
                 ))
@@ -682,7 +692,8 @@ export function AdminWorkspace({
 
         {/* 3. PARKING MANAGER MANAGEMENT */}
         {section === 'managers' && (
-          <div className="grid lg:grid-cols-3 gap-6">
+          <StaggerView wrap={false} className="grid lg:grid-cols-3 gap-6">
+            <StaggerCard>
             <form
               onSubmit={handleCreateManager}
               className="rounded-xl bg-[#13151b] border border-[#262932] p-5 space-y-3.5 text-xs h-fit"
@@ -793,8 +804,10 @@ export function AdminWorkspace({
                 </div>
               )}
             </form>
+            </StaggerCard>
 
-            <div className="lg:col-span-2 rounded-xl bg-[#13151b] border border-[#262932] divide-y divide-[#262932]/80 h-fit overflow-hidden">
+            <StaggerCard className="lg:col-span-2">
+            <div className="rounded-xl bg-[#13151b] border border-[#262932] divide-y divide-[#262932]/80 h-fit overflow-hidden">
               <div className="flex flex-wrap items-center gap-2 px-4 py-3">
                 <h2 className="text-sm font-semibold text-white">Assigned Managers</h2>
                 <span className="rounded-full border border-[#2e323c] bg-[#1a1e28] px-2 py-0.5 text-[11px] text-[#94a3b8]">
@@ -834,12 +847,13 @@ export function AdminWorkspace({
                 ))
               )}
             </div>
-          </div>
+            </StaggerCard>
+          </StaggerView>
         )}
 
         {/* 5. FINANCIAL MANAGEMENT (NO Platform Commission Management) */}
         {section === 'finance' && (
-          <div className="space-y-5">
+          <StaggerView className="space-y-5">
             <div className="grid sm:grid-cols-3 gap-4">
               {(
                 [
@@ -963,17 +977,17 @@ export function AdminWorkspace({
                 </tbody>
               </table>
             </div>
-          </div>
+          </StaggerView>
         )}
 
         {/* 5. REPORTS & ANALYTICS (admin only) */}
         {section === 'reports' && (
-          <div className="space-y-5">
+          <StaggerView className="space-y-5">
             <VehicleEntryExitLogsPanel />
             <ReportsAnalyticsView
               locations={locations.map((loc) => ({ id: loc.id, name: loc.name, code: loc.code }))}
             />
-          </div>
+          </StaggerView>
         )}
 
         {/* 6. SETTINGS & PROFILE */}
@@ -1012,14 +1026,22 @@ export function AdminWorkspace({
             })}
           </nav>
 
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={settingsTab}
+              initial={{ opacity: 0, y: 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={TAB_CONTAINER_TRANSITION}
+            >
           {settingsTab === 'upi' && (
-            <div className="slotix-tab-in max-w-xl">
+            <div className="max-w-xl">
               <UpiSettingsForm />
             </div>
           )}
 
           {settingsTab === 'profile' && (
-          <div className="slotix-tab-in grid items-start gap-5 lg:grid-cols-2">
+          <div className="grid items-start gap-5 lg:grid-cols-2">
             <form
               onSubmit={handleSaveProfile}
               className="slotix-panel slotix-profile-card p-5 sm:p-6 space-y-4 text-xs h-fit"
@@ -1085,7 +1107,7 @@ export function AdminWorkspace({
           )}
 
           {settingsTab === 'password' && (
-          <div className="slotix-tab-in grid items-start gap-5 lg:grid-cols-2">
+          <div className="grid items-start gap-5 lg:grid-cols-2">
             <form
               onSubmit={handleChangePassword}
               className="slotix-panel slotix-profile-card p-5 sm:p-6 space-y-4 text-xs h-fit"
@@ -1158,7 +1180,7 @@ export function AdminWorkspace({
           {settingsTab === 'feedback' && (
             <form
               onSubmit={handleSendSuperAdminFeedback}
-              className="slotix-panel slotix-profile-card slotix-tab-in p-5 sm:p-6 space-y-4 text-xs h-fit"
+              className="slotix-panel slotix-profile-card p-5 sm:p-6 space-y-4 text-xs h-fit"
             >
               <AdminSettingsHeading
                 icon={Send}
@@ -1169,32 +1191,34 @@ export function AdminWorkspace({
               />
 
               <div className="grid grid-cols-2 gap-2">
-                <label className="block space-y-1 text-[11px] text-[#94a3b8]">
-                  <span>Category / Type</span>
-                  <select
+                <div className="space-y-1 text-[11px] text-[#94a3b8]">
+                  <span className="block">Category / Type</span>
+                  <GlassSelect
+                    aria-label="Category / Type"
                     value={fbCategory}
                     onChange={(e) => setFbCategory(e.target.value)}
-                    className={settingsInputClass}
+                    className="w-full text-xs"
                   >
                     <option value="platform_issue">Platform issue</option>
                     <option value="payment_issue">Payment issue</option>
                     <option value="facility_issue">Facility issue</option>
                     <option value="account_issue">Account issue</option>
                     <option value="other">Other feedback</option>
-                  </select>
-                </label>
-                <label className="block space-y-1 text-[11px] text-[#94a3b8]">
-                  <span>Priority</span>
-                  <select
+                  </GlassSelect>
+                </div>
+                <div className="space-y-1 text-[11px] text-[#94a3b8]">
+                  <span className="block">Priority</span>
+                  <GlassSelect
+                    aria-label="Priority"
                     value={fbPriority}
                     onChange={(e) => setFbPriority(e.target.value)}
-                    className={settingsInputClass}
+                    className="w-full text-xs"
                   >
                     <option value="low">Low</option>
                     <option value="medium">Medium</option>
                     <option value="high">High</option>
-                  </select>
-                </label>
+                  </GlassSelect>
+                </div>
               </div>
 
               <label className="block space-y-1 text-[11px] text-[#94a3b8]">
@@ -1235,11 +1259,14 @@ export function AdminWorkspace({
               />
             </form>
           )}
+            </motion.div>
+          </AnimatePresence>
           </div>
         )}
 
         {/* 7. CUSTOMER REPORTS & HELP REPORTS */}
         {section === 'support' && (
+          <StaggerView className="space-y-4">
           <div className="rounded-xl bg-[#13151b] border border-[#262932] divide-y divide-[#262932]/80">
             {supportReports.length === 0 ? (
               <div className="p-8 text-center text-xs text-[#94a3b8]">
@@ -1265,7 +1292,8 @@ export function AdminWorkspace({
                       </div>
                     </div>
 
-                    <select
+                    <GlassSelect
+                      aria-label={`Support report status for ${r.reportRef}`}
                       disabled={busyKey === `sup-${r.id}`}
                       value={r.status}
                       onChange={(e) =>
@@ -1278,13 +1306,13 @@ export function AdminWorkspace({
                               : '')
                         )
                       }
-                      className="rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-1.5 text-xs text-white cursor-pointer"
+                      className="min-w-[140px] text-xs"
                     >
                       <option value="open">Open</option>
                       <option value="in_review">In Review</option>
                       <option value="resolved">Resolved</option>
                       <option value="closed">Closed</option>
-                    </select>
+                    </GlassSelect>
                   </div>
 
                   {/* Resolution Note Input */}
@@ -1361,8 +1389,10 @@ export function AdminWorkspace({
                 ))}
             </div>
           </div>
+          </StaggerView>
         )}
-        </StaggerView>
+          </motion.div>
+        </AnimatePresence>
       </main>
     </div>
   );

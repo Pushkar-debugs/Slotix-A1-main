@@ -1,31 +1,35 @@
 import React from 'react';
 import { motion, useReducedMotion, type Variants } from 'motion/react';
 
-const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
+export const TAB_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
+export const TAB_CONTAINER_TRANSITION = {
+  duration: 0.28,
+  ease: TAB_EASE,
+};
 
 export const containerVariants: Variants = {
   hidden: {},
   show: {
     transition: {
-      staggerChildren: 0.065,
-      delayChildren: 0.04,
+      staggerChildren: 0.05,
+      delayChildren: 0.02,
     },
   },
 };
 
 export const itemVariants: Variants = {
-  hidden: { opacity: 0, y: 14, scale: 0.985 },
+  hidden: { opacity: 0, y: 14 },
   show: {
     opacity: 1,
     y: 0,
-    scale: 1,
-    transition: { duration: 0.38, ease: EASE_OUT },
+    transition: { duration: 0.28, ease: TAB_EASE },
   },
 };
 
 const reducedItemVariants: Variants = {
-  hidden: { opacity: 1, y: 0, scale: 1 },
-  show: { opacity: 1, y: 0, scale: 1, transition: { duration: 0 } },
+  hidden: { opacity: 1, y: 0 },
+  show: { opacity: 1, y: 0, transition: { duration: 0 } },
 };
 
 function flattenChildren(children: React.ReactNode, keyPrefix = 's'): React.ReactNode[] {
@@ -57,14 +61,14 @@ export interface StaggerViewProps {
 /**
  * Container that cascades its direct children in one after another on mount/remount.
  * Key it by the active tab/section ID to replay the entrance on every tab switch.
- * Animates opacity and transform only.
+ * Animates opacity and transform (y) only for 60fps rendering with zero layout shift.
  */
 export function StaggerView({
   children,
   className,
   wrap = true,
-  stagger = 0.065,
-  delay = 0.04,
+  stagger = 0.05,
+  delay = 0.02,
 }: StaggerViewProps) {
   const reduced = useReducedMotion();
   const items = React.useMemo(() => (wrap ? flattenChildren(children) : []), [children, wrap]);
