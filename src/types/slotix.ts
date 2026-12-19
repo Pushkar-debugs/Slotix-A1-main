@@ -209,6 +209,22 @@ export interface SupportReport {
   customerEmail?: string;
 }
 
+export interface VideoScanJobRecord {
+  id: number;
+  locationId: number;
+  cameraId: number;
+  direction: 'IN' | 'OUT';
+  originalName?: string;
+  storagePath?: string;
+  status: 'queued' | 'processing' | 'completed' | 'failed';
+  errorMessage?: string;
+  summary?: Record<string, number>;
+  claimedBy?: string;
+  createdAt: string;
+  startedAt?: string | null;
+  completedAt?: string | null;
+}
+
 export interface CameraRecord {
   id: number;
   sourceCameraId: string;
@@ -229,6 +245,7 @@ export interface CameraRecord {
   lastSeenAt: string | null;
   locationName: string;
   zoneName?: string | null;
+  latestVideoJob?: VideoScanJobRecord | null;
 }
 
 export interface CctvEventRecord {

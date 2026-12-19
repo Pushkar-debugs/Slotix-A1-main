@@ -282,6 +282,28 @@ const DDL: string[] = [
   `ALTER TABLE parking_zones ADD COLUMN IF NOT EXISTS capacity INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE parking_zones ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'open'`,
   `ALTER TABLE facility_closures ADD COLUMN IF NOT EXISTS zone_id INTEGER REFERENCES parking_zones(id) ON DELETE CASCADE`,
+  // Remote video scan queue for videos uploaded to Supabase Storage.
+  `CREATE TABLE IF NOT EXISTS video_scan_jobs (
+     id SERIAL PRIMARY KEY,
+     location_id INTEGER NOT NULL REFERENCES parking_locations(id) ON DELETE CASCADE,
+     camera_id INTEGER NOT NULL REFERENCES cameras(id) ON DELETE CASCADE,
+     direction TEXT NOT NULL DEFAULT 'IN' CHECK (direction IN ('IN', 'OUT')),
+     original_name TEXT NOT NULL DEFAULT '',
+     storage_path TEXT NOT NULL,
+     status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'processing', 'completed', 'failed')),
+     error_message TEXT NOT NULL DEFAULT '',
+     summary_json TEXT NOT NULL DEFAULT '{}',
+     claimed_by TEXT NOT NULL DEFAULT '',
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     started_at TIMESTAMPTZ,
+     completed_at TIMESTAMPTZ
+   )`,
+  `CREATE INDEX IF NOT EXISTS video_scan_jobs_status_idx ON video_scan_jobs (status, created_at)`,
+  `CREATE INDEX IF NOT EXISTS video_scan_jobs_location_idx ON video_scan_jobs (location_id)`,
+  `CREATE INDEX IF NOT EXISTS video_scan_jobs_camera_idx ON video_scan_jobs (camera_id, created_at)`,
+  // Existing deployments may predate these additive columns.
+  `ALTER TABLE video_scan_jobs ADD COLUMN IF NOT EXISTS original_name TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE video_scan_jobs ADD COLUMN IF NOT EXISTS summary_json TEXT NOT NULL DEFAULT '{}'`,
 ];
 
 export interface FeatureSchemaReport {

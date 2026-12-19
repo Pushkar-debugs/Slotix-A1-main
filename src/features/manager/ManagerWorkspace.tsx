@@ -63,7 +63,7 @@ import { useLiveLocationMetrics } from '../../hooks/useLiveLocationMetrics';
 import { RoiPlateStrip, type RoiDetection } from './RoiPlateStrip';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { useAuth } from '../../context/AuthContext';
-import { CameraRecord, CctvEventRecord, LocationSummary, ParkingSlot, ParkingZone } from '../../types/slotix';
+import { CameraRecord, CctvEventRecord, LocationSummary, ParkingSlot, ParkingZone, VideoScanJobRecord } from '../../types/slotix';
 import { formatRelativeTime } from '../../utils/format';
 import { ManagerFeedbackPanel, ManagerTimePanel } from './ManagerOpsPanels';
 import { ManagerSettingsPanel } from './ManagerSettingsPanel';
@@ -75,6 +75,7 @@ import {
   DEMO_MANAGER_OPS,
 } from '../../lib/demoData';
 import { VideoInfoPanel } from './VideoInfoPanel';
+import { VideoJobStatusBadge } from './VideoJobStatusBadge';
 import { StaggerView } from '../../components/StaggerView';
 import {
   ManagerAnalyticsSnapshot,
@@ -801,6 +802,105 @@ export function ManagerWorkspace({
     };
   }, [demoMode, section, selectedLocId, plateApiParams]);
 
+  // Refresh the live feed after a remote Storage video scan completes.
+  const handleVideoJobComplete = useCallback(() => {
+    if (demoMode || !selectedLocId) return;
+    window.dispatchEvent(new CustomEvent('slotix:telemetry-sync'));
+    const params = new URLSearchParams({ limit: '100', locationId: String(selectedLocId) });
+    if (plateApiParams) {
+      const extra = new URLSearchParams(plateApiParams);
+      extra.forEach((value, key) => params.set(key, value));
+    }
+    void apiRequest<{ events: CctvEventRecord[]; total?: number }>(
+      `/api/cctv-events?${params.toString()}`
+    )
+      .then((res) => {
+        startTransition(() => {
+          setCctvEvents(res.events);
+          setCctvTotal(res.total ?? res.events.length);
+        });
+      })
+      .catch(() => undefined);
+    if (selectedCameraId) {
+      const camFilter = plateApiParams ? `&${plateApiParams}` : '';
+      void apiRequest<{ events: CctvEventRecord[]; total?: number }>(
+        `/api/cctv-events?cameraId=${selectedCameraId}&limit=100${camFilter}`
+      )
+        .then((res) => {
+          startTransition(() => {
+            setCameraEvents(res.events);
+            setCameraTotal(res.total ?? res.events.length);
+          });
+        })
+        .catch(() => undefined);
+    }
+  }, [demoMode, selectedLocId, selectedCameraId, plateApiParams]);
+
+  // Poll upload job badges while any video is queued or scanning. On a
+  // processing -> completed change, refresh cctv_events and live metrics.
+  const activeVideoJobKey = cameras
+    .filter(
+      (cam) =>
+        cam.latestVideoJob &&
+        (cam.latestVideoJob.status === 'queued' || cam.latestVideoJob.status === 'processing')
+    )
+    .map((cam) => `${cam.id}:${cam.latestVideoJob?.status}`)
+    .sort()
+    .join(',');
+  const videoJobStatusRef = React.useRef<Record<number, string>>({});
+  useEffect(() => {
+    const map: Record<number, string> = {};
+    for (const cam of cameras) {
+      if (cam.latestVideoJob) map[cam.id] = cam.latestVideoJob.status;
+    }
+    videoJobStatusRef.current = map;
+  }, [cameras]);
+  useEffect(() => {
+    if (demoMode || section !== 'cctv' || !selectedLocId || !activeVideoJobKey) return;
+    let cancelled = false;
+    let timer: number | null = null;
+    const poll = async () => {
+      if (!cancelled && document.visibilityState === 'visible') {
+        try {
+          const res = await apiRequest<{ jobs: VideoScanJobRecord[] }>(
+            `/api/cameras/video-jobs?locationId=${selectedLocId}`
+          );
+          if (cancelled) return;
+          const byCamera = new Map<number, VideoScanJobRecord>();
+          for (const job of res.jobs ?? []) byCamera.set(job.cameraId, job);
+          const previous = videoJobStatusRef.current;
+          const next: Record<number, string> = { ...previous };
+          let completedAny = false;
+          for (const job of res.jobs ?? []) {
+            const before = previous[job.cameraId];
+            next[job.cameraId] = job.status;
+            if ((before === 'queued' || before === 'processing') && job.status === 'completed') {
+              completedAny = true;
+            }
+          }
+          videoJobStatusRef.current = next;
+          startTransition(() => {
+            setCameras((prev) =>
+              prev.map((cam) => {
+                const job = byCamera.get(cam.id);
+                return job ? { ...cam, latestVideoJob: job, hasVideo: true } : cam;
+              })
+            );
+          });
+          if (completedAny) handleVideoJobComplete();
+        } catch {
+          // Keep the last known job state; retry on the next tick.
+        }
+      }
+      if (!cancelled) timer = window.setTimeout(() => { void poll(); }, 2_000);
+    };
+    timer = window.setTimeout(() => { void poll(); }, 1_500);
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [demoMode, section, selectedLocId, activeVideoJobKey, handleVideoJobComplete]);
+
   // True while at least one assigned camera is enabled for scanning, or the
   // ANPR worker reports a live stream. Used to start the live plate poll.
   const anyCameraScanning =
@@ -1487,8 +1587,14 @@ export function ManagerWorkspace({
               {/* Camera List */}
               <div className="min-w-0 space-y-4 xl:order-2">
                 {selectedCamera &&
-                  selectedCamera.sourceType === 'video' &&
-                  selectedCamera.videoOriginalName && <VideoInfoPanel cameraId={selectedCamera.id} />}
+                  (selectedCamera.sourceType === 'video' || selectedCamera.latestVideoJob) &&
+                  (selectedCamera.videoOriginalName || selectedCamera.latestVideoJob) && (
+                    <VideoInfoPanel
+                      cameraId={selectedCamera.id}
+                      initialJob={selectedCamera.latestVideoJob}
+                      onJobComplete={handleVideoJobComplete}
+                    />
+                  )}
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-semibold text-white flex items-center gap-1.5">
                     <Camera className="w-4 h-4 text-[#e07a5f]" />
@@ -1806,6 +1912,7 @@ export function ManagerWorkspace({
                                   </span>
                                 );
                               })()}
+                              <VideoJobStatusBadge job={cam.latestVideoJob} />
                             </div>
                             <div className="font-mono text-[10px] text-[#64748b] mt-0.5 truncate">
                               {cam.sourceType === 'video'

@@ -2,13 +2,14 @@ import { Router } from 'express';
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { stat, unlink } from 'node:fs/promises';
+import { readFile, stat, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { extname, isAbsolute, join, resolve, sep } from 'node:path';
 import multer from 'multer';
 import { eq, inArray, and } from 'drizzle-orm';
 import { z } from 'zod';
-import { db } from '../../db/index.ts';
-import { cameras, parkingLocations, parkingZones } from '../../db/schema.ts';
+import { db, isServerlessRuntime } from '../../db/index.ts';
+import { cameras, parkingLocations, parkingZones, videoScanJobs } from '../../db/schema.ts';
 import { type AuthRequest, requireAuth, requireRole } from '../../middleware/auth.ts';
 import { updateCameraScanState, stopCameraScan } from '../anpr/rtspScanner.ts';
 import {
@@ -21,6 +22,16 @@ import {
   redactStreamUrl,
 } from '../anpr/frameCapture.ts';
 import { getCameraDirection } from '../anpr/direction.ts';
+import {
+  buildVideoStoragePath,
+  createVideoScanJob,
+  deleteVideoFromStorage,
+  isVideoStorageConfigured,
+  latestVideoJobForCamera,
+  latestVideoJobsByCamera,
+  resolveVideoDirection,
+  uploadVideoToStorage,
+} from '../anpr/videoScanQueue.ts';
 import { resolveFfmpegPath, resolveFfprobePath } from '../toolPaths.ts';
 import { mapDatabaseError } from '../dbErrors.ts';
 import { execFile } from 'node:child_process';
@@ -612,14 +623,17 @@ cameraRouter.get('/', async (req: AuthRequest, res) => {
       )
       .orderBy(cameras.id);
 
+    const latestJobs = await latestVideoJobsByCamera(rows.map((row) => row.id));
     res.json({
-      cameras: rows.map((row) =>
-        toPublicCamera({
+      cameras: rows.map((row) => {
+        const latestVideoJob = latestJobs.get(row.id) ?? null;
+        return toPublicCamera({
           ...row,
-          hasVideo: Boolean(row.videoPath),
+          hasVideo: Boolean(row.videoPath) || Boolean(latestVideoJob),
           direction: row.direction || getCameraDirection(row),
-        })
-      ),
+          latestVideoJob,
+        });
+      }),
     });
   } catch (error) {
     console.error('[Camera API] List cameras failed:', error);
@@ -728,6 +742,36 @@ cameraRouter.post('/', async (req: AuthRequest, res) => {
   }
 });
 
+/**
+ * GET /api/cameras/video-jobs?locationId=N — latest upload scan job per camera.
+ * Managers only see cameras in their assigned facilities (403 otherwise).
+ */
+cameraRouter.get('/video-jobs', async (req: AuthRequest, res) => {
+  try {
+    const ids = assignedLocationIds(req);
+    if (ids.length === 0) return res.json({ jobs: [] });
+    const requestedLocation = req.query.locationId
+      ? parseCameraId(String(req.query.locationId))
+      : null;
+    if (requestedLocation && !ids.includes(requestedLocation)) {
+      return res.status(403).json({ error: 'Access denied for unassigned parking facility.' });
+    }
+    const cameraRows = await db
+      .select({ id: cameras.id })
+      .from(cameras)
+      .where(
+        requestedLocation
+          ? and(inArray(cameras.locationId, ids), eq(cameras.locationId, requestedLocation))
+          : inArray(cameras.locationId, ids)
+      );
+    const latest = await latestVideoJobsByCamera(cameraRows.map((row) => row.id));
+    res.json({ jobs: [...latest.values()] });
+  } catch (error) {
+    console.error('[Camera API] Video jobs list failed:', error);
+    res.status(500).json({ error: 'Unable to list video scan jobs.' });
+  }
+});
+
 /** GET /api/cameras/:id — single camera with facility metadata. */
 cameraRouter.get('/:id', async (req: AuthRequest, res) => {
   const cameraId = parseCameraId(req.params.id);
@@ -750,11 +794,14 @@ cameraRouter.get('/:id', async (req: AuthRequest, res) => {
       zoneName = zone[0]?.name ?? null;
     }
 
+    const latestVideoJob = await latestVideoJobForCamera(camera.id);
     res.json({
       camera: toPublicCamera({
         ...camera,
         zoneName,
+        hasVideo: Boolean(camera.videoPath) || Boolean(latestVideoJob),
         direction: camera.direction || getCameraDirection(camera),
+        latestVideoJob,
       }),
     });
   } catch (error) {
@@ -900,6 +947,18 @@ cameraRouter.delete('/:id', async (req: AuthRequest, res) => {
 
     stopCameraScan(cameraId);
     await removeManagedVideo(existing.videoPath);
+    // Remove scan jobs and queued Storage objects before the camera row, because
+    // some deployments set camera_id to NULL instead of cascading the delete.
+    const jobs = await db
+      .select()
+      .from(videoScanJobs)
+      .where(eq(videoScanJobs.cameraId, cameraId));
+    for (const job of jobs) {
+      await deleteVideoFromStorage(job.storagePath);
+    }
+    if (jobs.length > 0) {
+      await db.delete(videoScanJobs).where(eq(videoScanJobs.cameraId, cameraId));
+    }
     const deleted = await db.delete(cameras).where(eq(cameras.id, cameraId)).returning();
     if (deleted.length === 0) return res.status(404).json({ error: 'Camera not found.' });
 
@@ -911,7 +970,11 @@ cameraRouter.delete('/:id', async (req: AuthRequest, res) => {
   }
 });
 
-const videoUploadDir = join(process.cwd(), 'uploads', 'camera-videos');
+// Vercel functions can only write under the OS temp folder, so uploads there
+// use a temp directory and are pushed straight into Supabase Storage.
+const videoUploadDir = isServerlessRuntime()
+  ? join(tmpdir(), 'slotix-camera-videos')
+  : join(process.cwd(), 'uploads', 'camera-videos');
 const videoUpload = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, cb) => {
@@ -958,7 +1021,10 @@ cameraRouter.post('/:id/video', videoUpload.single('video'), async (req: AuthReq
     }
 
     const replaceRequested = String(req.query.replace ?? '').trim() === '1';
-    if (existing.videoPath && existing.videoPath.length > 0 && !replaceRequested) {
+    const hasExistingUpload = Boolean(
+      existing.videoPath || (existing.sourceType === 'video' && existing.videoOriginalName)
+    );
+    if (hasExistingUpload && !replaceRequested) {
       // Do not keep the newly uploaded file when the camera already has a video.
       await unlink(req.file.path).catch(() => undefined);
       return res.status(409).json({
@@ -967,15 +1033,67 @@ cameraRouter.post('/:id/video', videoUpload.single('video'), async (req: AuthReq
         existingVideoOriginalName: existing.videoOriginalName || null,
       });
     }
+
+    const storageEnabled = isVideoStorageConfigured();
+    if (isServerlessRuntime() && !storageEnabled) {
+      await unlink(req.file.path).catch(() => undefined);
+      return res.status(503).json({
+        error: 'Remote video scanning needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on the server.',
+      });
+    }
+
+    let scanJob = null;
+    if (storageEnabled) {
+      const storagePath = buildVideoStoragePath(
+        existing.locationId,
+        cameraId,
+        req.file.originalname
+      );
+      try {
+        const buffer = await readFile(req.file.path);
+        await uploadVideoToStorage(
+          storagePath,
+          buffer,
+          req.file.mimetype || 'video/mp4'
+        );
+        scanJob = await createVideoScanJob({
+          locationId: existing.locationId,
+          cameraId,
+          direction: resolveVideoDirection(
+            req.query.direction ?? (req.body as Record<string, unknown> | undefined)?.direction,
+            existing.direction
+          ),
+          originalName: req.file.originalname,
+          storagePath,
+        });
+      } catch (uploadError) {
+        await unlink(req.file.path).catch(() => undefined);
+        console.error('[Camera API] Remote video queue upload failed:', uploadError);
+        return res.status(502).json({
+          error:
+            uploadError instanceof Error
+              ? uploadError.message
+              : 'Unable to upload the video for remote scanning.',
+        });
+      }
+    }
+
     if (replaceRequested && existing.videoPath) {
       await removeManagedVideo(existing.videoPath);
+    }
+
+    // Keep a local copy for browser preview outside Vercel. On Vercel the temp
+    // upload is removed; the worker gets the video from the Storage queue.
+    const keepLocalCopy = !isServerlessRuntime();
+    if (!keepLocalCopy) {
+      await unlink(req.file.path).catch(() => undefined);
     }
 
     const [updated] = await db
       .update(cameras)
       .set({
         sourceType: 'video',
-        videoPath: req.file.path,
+        videoPath: keepLocalCopy ? req.file.path : '',
         videoOriginalName: req.file.originalname,
         rtspUrl: existing.rtspUrl,
         protocol: 'VIDEO',
@@ -999,9 +1117,18 @@ cameraRouter.post('/:id/video', videoUpload.single('video'), async (req: AuthReq
       direction: updated.direction,
     });
 
+    const latestVideoJob = scanJob ?? (await latestVideoJobForCamera(cameraId));
     res.json({
-      camera: toPublicCamera({ ...updated, direction: updated.direction || getCameraDirection(updated) }),
-      message: 'Uploaded ANPR video attached. ANPR scanning will use this video.',
+      camera: toPublicCamera({
+        ...updated,
+        hasVideo: true,
+        direction: updated.direction || getCameraDirection(updated),
+        latestVideoJob,
+      }),
+      job: scanJob,
+      message: scanJob
+        ? 'Video uploaded. Queued for remote ANPR scanning.'
+        : 'Uploaded ANPR video attached. ANPR scanning will use this video.',
     });
   } catch (error) {
     console.error('[Camera API] Video upload failed:', error);
@@ -1025,10 +1152,20 @@ cameraRouter.delete('/:id/video', async (req: AuthRequest, res) => {
     if (!assertCameraAccess(req, existing.locationId)) {
       return res.status(403).json({ error: 'Access denied.' });
     }
-    if (!existing.videoPath || existing.videoPath.length === 0) {
+    const jobs = await db
+      .select()
+      .from(videoScanJobs)
+      .where(eq(videoScanJobs.cameraId, cameraId));
+    if ((!existing.videoPath || existing.videoPath.length === 0) && jobs.length === 0) {
       return res.status(400).json({ error: 'This camera has no uploaded video to remove.' });
     }
     await removeManagedVideo(existing.videoPath);
+    for (const job of jobs) {
+      await deleteVideoFromStorage(job.storagePath);
+    }
+    if (jobs.length > 0) {
+      await db.delete(videoScanJobs).where(eq(videoScanJobs.cameraId, cameraId));
+    }
     stopCameraScan(cameraId);
     const [updated] = await db
       .update(cameras)
@@ -1378,8 +1515,9 @@ cameraRouter.get('/:id/video-info', async (req: AuthRequest, res) => {
       return res.status(403).json({ error: 'Access denied for unassigned parking facility.' });
     }
 
+    const job = await latestVideoJobForCamera(camera.id);
     if (camera.sourceType !== 'video' || !camera.videoPath) {
-      return res.json({ video: null });
+      return res.json({ video: null, job });
     }
 
     const fc = await import('../anpr/frameCapture.ts');
@@ -1407,6 +1545,7 @@ cameraRouter.get('/:id/video-info', async (req: AuthRequest, res) => {
         fileSizeBytes: fileSize,
         playbackFps: streamFrameRate(),
       },
+      job,
     });
   } catch (error) {
     console.error('[Camera API] Video info failed:', error);
