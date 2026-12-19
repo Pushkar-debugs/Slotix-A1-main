@@ -67,6 +67,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlsplit, urlunsplit
 
@@ -158,18 +159,25 @@ FRAME_STRIDE = min(10, max(1, env_int("ANPR_FRAME_STRIDE", 3)))
 # Keep a non-standard plate text only when OCR is very sure.
 NONSTANDARD_CONFIDENCE = min(0.995, max(0.75, env_float("ANPR_NONSTANDARD_CONFIDENCE", 0.90)))
 PREVIEW_SECONDS = max(1.0, env_float("ANPR_PREVIEW_SECONDS", 5.0))
-DETECTOR_MODEL = env_str("ANPR_DETECTOR_MODEL", "yolo-v9-s-608-license-plate-end2end")
+DETECTOR_MODEL = env_str("ANPR_DETECTOR_MODEL", "yolo-v9-t-384-license-plate-end2end")
 OCR_MODEL = env_str("ANPR_OCR_MODEL", "cct-s-v2-global-model")
+# Detector confidence floor (legacy pipeline value).
+DETECTOR_CONF = max(0.05, min(0.95, env_float("ANPR_DET_CONF", 0.45)))
 # Laplacian variance below this means a blurred plate crop; do not OCR it.
-BLUR_THRESHOLD = max(0.0, env_float("ANPR_BLUR_THRESHOLD", 30.0))
+BLUR_THRESHOLD = max(0.0, env_float("ANPR_BLUR_THRESHOLD", 15.0))
+# Laplacian value that counts as fully sharp when weighting an OCR read.
+SHARPNESS_WEIGHT = max(0.0, env_float("ANPR_SHARPNESS_WEIGHT", 60.0))
+# Tiny or edge-clipped boxes cannot be read reliably (legacy pipeline gates).
+MIN_PLATE_WIDTH = max(0, env_int("ANPR_MIN_PLATE_WIDTH", 75))
+PLATE_EDGE_MARGIN = max(0, env_int("ANPR_PLATE_EDGE_MARGIN", 2))
 # Below this confidence a second OCR pass runs on the enhanced crop.
 OCR_RETRY_CONFIDENCE = min(0.99, env_float("ANPR_RETRY_CONFIDENCE", 0.80))
 # Multi-frame voting window and the votes needed to post before it closes.
-CONSENSUS_WINDOW_SECONDS = max(0.4, env_float("ANPR_CONSENSUS_WINDOW_SECONDS", 1.5))
+CONSENSUS_WINDOW_SECONDS = max(0.4, env_float("ANPR_CONSENSUS_WINDOW_SECONDS", 2.0))
 CONSENSUS_MIN_VOTES = max(1, env_int("ANPR_CONSENSUS_MIN_VOTES", 2))
 # A single-frame read (no consensus) must clear this calibrated confidence and
 # be a clean standard plate, or it is dropped instead of posted as a half read.
-SINGLE_VOTE_CONFIDENCE = min(0.99, max(0.85, env_float("ANPR_SINGLE_VOTE_CONFIDENCE", 0.92)))
+SINGLE_VOTE_CONFIDENCE = min(0.99, max(0.80, env_float("ANPR_SINGLE_VOTE_CONFIDENCE", 0.85)))
 # Plate crops shorter than this are upscaled before OCR.
 PLATE_TARGET_HEIGHT = max(80, env_int("ANPR_PLATE_HEIGHT", 120))
 # Padding around the detected box, so edge characters are never clipped.
@@ -516,6 +524,67 @@ def enhance(frame: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(merged, cv2.COLOR_LAB2BGR)
 
 
+def ocr_crop_variants(crop: np.ndarray) -> List[tuple]:
+    """Four OCR inputs for one plate crop (legacy pipeline preprocessing).
+
+    1. enhanced: upscale to ~120 px tall, grayscale, CLAHE + unsharp mask
+    2. inverted: white text on dark plate
+    3. threshold: Otsu binarised copy
+    4. raw: untouched crop, tried last so a bad enhancement cannot lose a read
+    """
+    height = float(getattr(crop, "shape", (0,))[0] or 0)
+    if height <= 0:
+        return [("raw", crop)]
+    scale = max(1.0, PLATE_TARGET_HEIGHT / height)
+    if scale > 1.01:
+        image = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    else:
+        image = crop.copy()
+    try:
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+    except cv2.error:
+        return [("raw", crop)]
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    gray = clahe.apply(gray)
+    softened = cv2.GaussianBlur(gray, (0, 0), 1.2)
+    gray = cv2.addWeighted(gray, 2.2, softened, -1.2, 0)
+    enhanced = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+    variants: List[tuple] = [
+        ("enhanced", enhanced),
+        ("inverted", cv2.cvtColor(255 - gray, cv2.COLOR_GRAY2BGR)),
+    ]
+    try:
+        _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        variants.append(("threshold", cv2.cvtColor(binary, cv2.COLOR_GRAY2BGR)))
+    except cv2.error:
+        pass
+    variants.append(("raw", crop))
+    return variants
+
+
+def plate_read_weight(plate: str, confidence: float, sharpness: float) -> float:
+    """Rank one read: complete length > confident > sharp (legacy weights)."""
+    if not plate:
+        return 0.0
+    weight = 2.0
+    if len(plate) in (9, 10):
+        weight += 1.0
+    weight += 0.25 * max(0, min(len(plate), 10) - 8)
+    weight += max(0.0, min(1.0, float(confidence or 0.0)))
+    if SHARPNESS_WEIGHT > 0:
+        weight += max(0.0, min(1.0, float(sharpness or 0.0) / SHARPNESS_WEIGHT))
+    return weight
+
+
+def plates_similar(left: str, right: str) -> bool:
+    """Same registration with one or two characters of OCR noise."""
+    if left == right:
+        return True
+    if abs(len(left) - len(right)) > 2:
+        return False
+    return SequenceMatcher(None, left, right).ratio() >= 0.82
+
+
 def enhance_plate(crop: np.ndarray, target_height: int = PLATE_TARGET_HEIGHT) -> np.ndarray:
     """Clean a plate crop for OCR: upscale to ~120 px, CLAHE contrast, sharpen.
 
@@ -723,6 +792,7 @@ class PlateRead:
     seen_at: float = 0.0
     count: int = 1
     ocr_confidence: float = 0.0
+    sharpness: float = 0.0
 
 
 @dataclass
@@ -1170,64 +1240,78 @@ class CameraWorker(threading.Thread):
         return (getattr(ocr, "text", "") or ""), ocr_confidence(ocr)
 
     def _read_crop(self, crop: np.ndarray, box: tuple, frame: np.ndarray, now: float) -> Optional[PlateRead]:
-        """Read an enhanced full-resolution plate crop, retry on raw if weak."""
-        enhanced = enhance_plate(crop)
-        raw, confidence = self._ocr(enhanced)
-        plate, fixes = correct_indian_plate(raw)
-        used = enhanced
+        """Read one plate crop across the four legacy enhancement variants."""
+        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+        sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+        best: Optional[Dict[str, Any]] = None
+        best_score = 0.0
+        fallback: Optional[Dict[str, Any]] = None
 
-        weak = plate is None or confidence < OCR_RETRY_CONFIDENCE or fixes > 1
-        if weak:
-            raw_2, confidence_2 = self._ocr(crop)
-            plate_2, fixes_2 = correct_indian_plate(raw_2)
-            better = plate_2 is not None and (
-                plate is None
-                or confidence_2 > confidence + 0.01
-                or (confidence_2 >= confidence - 0.01 and fixes_2 < fixes)
-            )
-            if better:
-                raw, confidence, plate, fixes, used = (
-                    raw_2, confidence_2, plate_2, fixes_2, crop
-                )
+        for name, variant in ocr_crop_variants(crop):
+            raw, confidence = self._ocr(variant)
+            if not raw:
+                continue
+            plate, fixes = correct_indian_plate(raw)
+            if plate is not None:
+                score = plate_read_weight(plate, confidence, sharpness)
+                if best is None or score > best_score:
+                    best = {
+                        "raw": raw,
+                        "plate": plate,
+                        "confidence": confidence,
+                        "fixes": fixes,
+                        "used": variant,
+                        "variant": name,
+                    }
+                    best_score = score
+                continue
+            normalized = normalize_plate(raw)
+            if (
+                confidence >= NONSTANDARD_CONFIDENCE
+                and 6 <= len(normalized) <= 12
+                and (fallback is None or confidence > fallback["confidence"])
+            ):
+                fallback = {
+                    "raw": raw,
+                    "plate": normalized,
+                    "confidence": confidence,
+                    "fixes": 0,
+                    "used": variant,
+                    "variant": name,
+                }
 
-        if plate is None:
-            # Keep a high-confidence non-standard reading instead of dropping it.
-            fallback = normalize_plate(raw)
-            if confidence >= NONSTANDARD_CONFIDENCE and 6 <= len(fallback) <= 12:
+        if best is None:
+            if fallback is not None:
                 log(
-                    f"[SCANNING] Camera: {self.camera.name} | raw='{raw}' "
-                    f"conf={confidence:.2f} -> non-standard plate kept"
+                    f"[SCANNING] Camera: {self.camera.name} | raw='{fallback['raw']}' "
+                    f"conf={fallback['confidence']:.2f} -> non-standard plate kept"
                 )
                 return PlateRead(
-                    raw=raw,
-                    plate=fallback,
-                    confidence=confidence,
+                    raw=fallback["raw"],
+                    plate=fallback["plate"],
+                    confidence=fallback["confidence"],
                     fixes=0,
-                    crop=used,
+                    crop=fallback["used"],
                     box=box,
                     frame=frame,
                     seen_at=now,
-                    ocr_confidence=confidence,
+                    ocr_confidence=fallback["confidence"],
+                    sharpness=sharpness,
                 )
             self.state.rejected_invalid_plate += 1
-            if confidence >= CONFIDENCE and now - self._last_reject_log >= 1.0:
-                self._last_reject_log = now
-                log(
-                    f"[SCANNING] Camera: {self.camera.name} | raw='{raw}' "
-                    f"conf={confidence:.2f} -> no Indian plate format"
-                )
             return None
 
         return PlateRead(
-            raw=raw,
-            plate=plate,
-            confidence=confidence,
-            fixes=fixes,
-            crop=used,
+            raw=best["raw"],
+            plate=best["plate"],
+            confidence=best["confidence"],
+            fixes=best["fixes"],
+            crop=best["used"],
             box=box,
             frame=frame,
             seen_at=now,
-            ocr_confidence=confidence,
+            ocr_confidence=best["confidence"],
+            sharpness=sharpness,
         )
 
     def _process(self, frame: np.ndarray) -> None:
@@ -1240,20 +1324,37 @@ class CameraWorker(threading.Thread):
         now = time.time()
         self._flush_votes(now)
 
-        detect_frame, scale = downscale_for_detection(frame)
+        height, width = frame.shape[:2]
         reads: List[PlateRead] = []
         try:
             with INFER_LOCK:
-                detections = self.alpr.detector.predict(detect_frame)
+                # Legacy pipeline: detect on the full-resolution frame so small
+                # Indian plates are not lost to a downscale.
+                detections = self.alpr.detector.predict(frame)
                 for detection in detections:
                     raw_box = getattr(detection, "bounding_box", None)
-                    plate_crop = crop_plate(frame, raw_box, scale)
+                    if raw_box is None:
+                        continue
+                    try:
+                        bx1 = int(max(0, min(width, float(raw_box.x1))))
+                        by1 = int(max(0, min(height, float(raw_box.y1))))
+                        bx2 = int(max(0, min(width, float(raw_box.x2))))
+                        by2 = int(max(0, min(height, float(raw_box.y2))))
+                    except (TypeError, ValueError):
+                        continue
+                    if bx2 <= bx1 or by2 <= by1:
+                        continue
+                    if MIN_PLATE_WIDTH > 0 and (bx2 - bx1) < MIN_PLATE_WIDTH:
+                        continue
+                    if bx1 <= PLATE_EDGE_MARGIN or bx2 >= width - PLATE_EDGE_MARGIN:
+                        continue
+                    plate_crop = crop_plate(frame, raw_box, 1.0)
                     if plate_crop is None:
                         continue
                     if is_blurry(plate_crop):
                         self.state.rejected_blurry += 1
                         continue
-                    full_box = box_tuple(raw_box, scale) or (0.0, 0.0, 0.0, 0.0)
+                    full_box = box_tuple(raw_box, 1.0) or (0.0, 0.0, 0.0, 0.0)
                     read = self._read_crop(plate_crop, full_box, frame, now)
                     if read is None:
                         continue
@@ -1288,14 +1389,22 @@ class CameraWorker(threading.Thread):
         region.last_seen = now
         region.box = read.box
 
-        vote = region.votes.get(read.plate)
-        if vote is None:
-            region.votes[read.plate] = read
-        elif read.confidence >= vote.confidence:
-            read.count = vote.count + 1
+        # Merge OCR variants of the same plate (for example one lost digit)
+        # into the best-matching vote, so they support each other instead of
+        # competing as separate plates.
+        match_key = next(
+            (key for key in region.votes if plates_similar(key, read.plate)),
+            None,
+        )
+        if match_key is None:
             region.votes[read.plate] = read
         else:
-            vote.count += 1
+            vote = region.votes[match_key]
+            read.count = vote.count + 1
+            if read.confidence >= vote.confidence:
+                region.votes[match_key] = read
+            else:
+                vote.count += 1
 
     def _flush_votes(self, now: Optional[float] = None, force: bool = False) -> None:
         """Post the winning plate once it has votes or the window has closed."""
@@ -1303,7 +1412,17 @@ class CameraWorker(threading.Thread):
         remaining: List[PendingPlate] = []
         for pending in self.pending:
             votes = sorted(
-                pending.votes.values(), key=lambda item: (item.count, item.confidence), reverse=True
+                pending.votes.values(),
+                key=lambda item: (
+                    item.count
+                    * plate_read_weight(
+                        item.plate,
+                        item.ocr_confidence if item.ocr_confidence > 0 else item.confidence,
+                        item.sharpness,
+                    ),
+                    item.confidence,
+                ),
+                reverse=True,
             )
             top = votes[0] if votes else None
             if top is None:
@@ -1617,7 +1736,11 @@ def main() -> int:
     alpr = None
     for attempt in (1, 2, 3):
         try:
-            alpr = ALPR(detector_model=DETECTOR_MODEL, ocr_model=OCR_MODEL)
+            alpr = ALPR(
+                detector_model=DETECTOR_MODEL,
+                detector_conf_thresh=DETECTOR_CONF,
+                ocr_model=OCR_MODEL,
+            )
             break
         except Exception as exc:
             log(f"model load failed (attempt {attempt}/3): {exc}")

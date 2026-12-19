@@ -36,6 +36,7 @@ import {
 import { apiRequest } from '../../services/api';
 import { useToast } from '../../components/Toast';
 import { useAuth } from '../../context/AuthContext';
+import { useLiveLocationMetrics } from '../../hooks/useLiveLocationMetrics';
 import { DashboardSkeleton } from '../../components/ui/SlotixUI';
 import { HoldToDelete } from '../../components/HoldToDelete';
 import {
@@ -203,6 +204,15 @@ export function AdminWorkspace({
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const { demoMode } = useDemoSimulation();
+  const [selectedLocId, setSelectedLocId] = useState<number | null>(() => {
+    try {
+      const stored = Number(window.localStorage.getItem('slotix.active-facility') || '');
+      if (Number.isInteger(stored) && stored > 0) return stored;
+    } catch {
+      // Storage unavailable (private mode).
+    }
+    return null;
+  });
   const [realDashboard, setDashboard] = useState<AdminDashboardData | null>(null);
   const [realUsers, setUsers] = useState<UserProfile[]>([]);
   const [realAssignments, setAssignments] = useState<ManagerAssignmentRow[]>([]);
@@ -230,7 +240,35 @@ export function AdminWorkspace({
   const transactions = demoMode ? DEMO_ADMIN_TRANSACTIONS : realTransactions;
   const supportReports = demoMode ? DEMO_ADMIN_SUPPORT_REPORTS : realSupportReports;
   const feedback = demoMode ? DEMO_ADMIN_FEEDBACK : realFeedback;
+  // Dashboard KPIs follow one selected facility within this admin's scope.
+  const activeDashLocId =
+    selectedLocId && locations.some((loc) => loc.id === selectedLocId)
+      ? selectedLocId
+      : locations[0]?.id ?? null;
+  const { metrics: liveMetrics } = useLiveLocationMetrics(
+    !demoMode && section === 'dashboard' ? activeDashLocId : null,
+    { enabled: !demoMode && section === 'dashboard' }
+  );
   const [resolutionDrafts, setResolutionDrafts] = useState<Record<number, string>>({});
+
+  useEffect(() => {
+    if (activeDashLocId !== null && selectedLocId !== activeDashLocId) {
+      setSelectedLocId(activeDashLocId);
+    }
+  }, [activeDashLocId, selectedLocId]);
+
+  // The top-bar facility switcher also updates the dashboard KPI location.
+  useEffect(() => {
+    const allowed = new Set(locations.map((loc) => loc.id));
+    const handler = (event: Event) => {
+      const locationId = Number((event as CustomEvent<{ locationId?: number }>).detail?.locationId);
+      if (Number.isInteger(locationId) && locationId > 0 && (allowed.size === 0 || allowed.has(locationId))) {
+        setSelectedLocId(locationId);
+      }
+    };
+    window.addEventListener('slotix:select-facility', handler);
+    return () => window.removeEventListener('slotix:select-facility', handler);
+  }, [locations]);
 
   // Manager creation form (name + email + password)
   const [managerName, setManagerName] = useState('');
@@ -482,6 +520,16 @@ export function AdminWorkspace({
     }
   };
 
+  const handleSelectDashboardLocation = (locationId: number) => {
+    if (!locations.some((loc) => loc.id === locationId)) return;
+    setSelectedLocId(locationId);
+    try {
+      window.localStorage.setItem('slotix.active-facility', String(locationId));
+    } catch {
+      // Storage unavailable (private mode).
+    }
+  };
+
   const sectionMeta: Record<AdminSection, { label: string; icon: React.ComponentType<{ className?: string }> }> = {
     dashboard: { label: 'Main Dashboard', icon: LayoutDashboard },
     users: { label: 'User Management', icon: Users },
@@ -546,6 +594,10 @@ export function AdminWorkspace({
             feedback={feedback}
             finance={financeSummary}
             transactions={transactions}
+            locations={locations.map((loc) => ({ id: loc.id, code: loc.code, name: loc.name }))}
+            selectedLocationId={activeDashLocId}
+            onSelectLocation={handleSelectDashboardLocation}
+            liveMetrics={liveMetrics}
             onSelectSection={(next) => onSelectSection?.(next)}
           />
         )}

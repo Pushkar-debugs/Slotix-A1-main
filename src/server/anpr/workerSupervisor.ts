@@ -23,15 +23,40 @@ function resolvePython(): string | null {
   const candidates =
     process.platform === 'win32'
       ? [
+          path.join(root, '.venv-anpr', 'Scripts', 'python.exe'),
           path.join(root, '.venv', 'Scripts', 'python.exe'),
           path.join(root, 'anpr_worker', '.venv', 'Scripts', 'python.exe'),
         ]
       : [
+          path.join(root, '.venv-anpr', 'bin', 'python'),
           path.join(root, '.venv', 'bin', 'python'),
           path.join(root, 'anpr_worker', '.venv', 'bin', 'python'),
         ];
 
   return candidates.find((candidate) => fs.existsSync(candidate)) ?? null;
+}
+
+/** Reads one key from the project .env when it is not already in process.env. */
+function envFileValue(key: string): string {
+  if (process.env[key]?.trim()) return process.env[key]!.trim();
+  try {
+    const raw = fs.readFileSync(path.join(process.cwd(), '.env'), 'utf8');
+    for (const line of raw.split(/\r?\n/)) {
+      const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/.exec(line);
+      if (!match || match[1] !== key) continue;
+      let value = match[2].trim();
+      if (
+        (value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'"))
+      ) {
+        value = value.slice(1, -1);
+      }
+      return value.trim();
+    }
+  } catch {
+    // No .env file; the process environment is the only source.
+  }
+  return '';
 }
 
 function isWorkerRunning(): boolean {
@@ -80,10 +105,23 @@ function spawnWorker(): void {
     return;
   }
 
-  const detector = (process.env.ANPR_DETECTOR_MODEL || 'yolo-v9-s-608-license-plate-end2end').trim();
-  const ocr = (process.env.ANPR_OCR_MODEL || 'cct-s-v2-global-model').trim();
-  const maxWidth = process.env.ANPR_MAX_WIDTH?.trim() || '800';
-  const confidence = process.env.ANPR_CONFIDENCE?.trim() || '0.58';
+  const detector = (envFileValue('ANPR_DETECTOR_MODEL') || 'yolo-v9-t-384-license-plate-end2end').trim();
+  const ocr = (envFileValue('ANPR_OCR_MODEL') || 'cct-s-v2-global-model').trim();
+  const maxWidth = envFileValue('ANPR_MAX_WIDTH') || '1280';
+  const confidence = envFileValue('ANPR_CONFIDENCE') || '0.52';
+  const port = envFileValue('PORT') || '3000';
+  const workerEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    ANPR_DETECTOR_MODEL: detector,
+    ANPR_OCR_MODEL: ocr,
+    ANPR_MAX_WIDTH: maxWidth,
+    ANPR_CONFIDENCE: confidence,
+    ANPR_WORKER_TOKEN: envFileValue('ANPR_WORKER_TOKEN'),
+    SLOTIX_API_URL: (envFileValue('SLOTIX_API_URL') || `http://127.0.0.1:${port}`).replace(/\/$/, ''),
+    SUPABASE_URL: envFileValue('SUPABASE_URL'),
+    SUPABASE_SERVICE_ROLE_KEY: envFileValue('SUPABASE_SERVICE_ROLE_KEY'),
+    PYTHONUNBUFFERED: '1',
+  };
   console.log(
     `[ANPR Worker] Starting ${path.basename(python)} anpr_worker/anpr_worker.py ` +
       `(detector=${detector}, ocr=${ocr}, max_width=${maxWidth}, confidence=${confidence})`
@@ -91,7 +129,7 @@ function spawnWorker(): void {
   try {
     child = spawn(python, [script], {
       cwd: process.cwd(),
-      env: process.env,
+      env: workerEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });

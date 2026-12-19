@@ -34,6 +34,7 @@ import {
   ActionButton,
   ChartTooltip,
   EmptyState,
+  EqualizerBars,
   MetricCard,
   MiniStat,
   PanelCard,
@@ -49,6 +50,7 @@ import { PlateBadge } from '../../components/PlateBadge';
 import { AnprActivityPanel } from '../manager/AnprActivityPanel';
 import { RoiPlateStrip } from '../manager/RoiPlateStrip';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
+import type { LiveLocationMetrics } from '../../hooks/useLiveLocationMetrics';
 import { StaggerView } from '../../components/StaggerView';
 import {
   formatCurrency,
@@ -125,6 +127,9 @@ interface ManagerDashboardPanelsProps {
   camerasCount: number;
   /** Live plate reads from the 2-second poll, so counters move without a reload. */
   liveEvents?: CctvEventRecord[];
+  /** Active facility + its shared live metrics, so all four KPI cards stay scoped. */
+  selectedLocationId?: number | null;
+  liveMetrics?: LiveLocationMetrics | null;
   onSelectSection: (section: 'time' | 'cctv') => void;
 }
 
@@ -143,6 +148,8 @@ export function ManagerDashboardPanels({
   analytics,
   camerasCount,
   liveEvents,
+  selectedLocationId,
+  liveMetrics,
   onSelectSection,
 }: ManagerDashboardPanelsProps) {
   const livePlateReads = React.useMemo(
@@ -152,6 +159,35 @@ export function ManagerDashboardPanels({
   const livePendingReviews = livePlateReads.filter(
     (event) => event.reviewStatus === 'pending'
   ).length;
+  // Live metrics for the active facility only. Fall back to the page-load
+  // summary until the first live response arrives.
+  const live =
+    liveMetrics && (selectedLocationId == null || liveMetrics.locationId === selectedLocationId)
+      ? liveMetrics
+      : null;
+  // Until live metrics arrive, only fall back to the page-load summary when it
+  // describes one facility. With several facilities, show zeros instead of
+  // mixed counts from other locations.
+  const fallbackToSummary = selectedLocationId == null || locations.length <= 1;
+  const totalSlots = live ? live.totalCapacity : fallbackToSummary ? summary.totalSlots : 0;
+  const occupiedSlots = live ? live.occupied : fallbackToSummary ? summary.occupiedSlots : 0;
+  const availableSlots = live ? live.available : fallbackToSummary ? summary.availableSlots : 0;
+  const reservedSlots = live ? live.reserved : fallbackToSummary ? summary.reservedSlots : 0;
+  const maintenanceSlots = live
+    ? Math.max(0, totalSlots - occupiedSlots - availableSlots - reservedSlots)
+    : fallbackToSummary
+      ? summary.maintenanceSlots
+      : 0;
+  const anprReads = live
+    ? live.anprReads
+    : fallbackToSummary
+      ? livePlateReads.length || camerasCount
+      : 0;
+  const anprHint = live
+    ? `${live.activeSessions} active session${live.activeSessions === 1 ? '' : 's'}`
+    : livePlateReads.length > 0
+      ? 'plate reads loaded'
+      : 'cameras registered';
   const demo = useDemoSimulation();
   const roiDetections = React.useMemo(
     () => [
@@ -177,15 +213,15 @@ export function ManagerDashboardPanels({
   // The server snapshot is a page-load figure; the polled events are newer.
   const pendingReviews = Math.max(summary.pendingCctvReviews, livePendingReviews);
   const occupancyPercent =
-    summary.totalSlots > 0
-      ? Math.round(((summary.occupiedSlots + summary.reservedSlots) / summary.totalSlots) * 100)
+    totalSlots > 0
+      ? Math.round(((occupiedSlots + reservedSlots) / totalSlots) * 100)
       : 0;
 
   const slotComposition = [
-    { name: 'Available', value: summary.availableSlots },
-    { name: 'Occupied', value: summary.occupiedSlots },
-    { name: 'Reserved', value: summary.reservedSlots },
-    { name: 'Maintenance', value: summary.maintenanceSlots },
+    { name: 'Available', value: availableSlots },
+    { name: 'Occupied', value: occupiedSlots },
+    { name: 'Reserved', value: reservedSlots },
+    { name: 'Maintenance', value: maintenanceSlots },
   ].filter((row) => row.value > 0);
 
   const dailySeries = React.useMemo(() => {
@@ -232,8 +268,8 @@ export function ManagerDashboardPanels({
               Facility operations <span className="slotix-text-gradient">at a glance</span>
             </h2>
             <p className="max-w-2xl text-xs sm:text-[13px] leading-relaxed text-[#cbd5e1]">
-              {summary.totalSlots > 0
-                ? `${summary.availableSlots} of ${summary.totalSlots} slots are free right now, ${summary.activeSessions} vehicles are parked and ${pendingReviews} ANPR event${pendingReviews === 1 ? '' : 's'} await review. All figures are scoped to your assigned facilities.`
+              {totalSlots > 0
+                ? `${availableSlots} of ${totalSlots} slots are free right now, ${live ? live.activeSessions : summary.activeSessions} vehicles are parked and ${pendingReviews} ANPR event${pendingReviews === 1 ? '' : 's'} await review. All figures are scoped to your assigned facilities.`
                 : 'No parking slots are registered for your assigned facilities yet. Ask a platform administrator to add slots to start tracking occupancy.'}
             </p>
             <div className="flex flex-wrap gap-2 pt-1">
@@ -259,44 +295,38 @@ export function ManagerDashboardPanels({
         <div className="grid grid-cols-2 gap-2.5 auto-rows-fr">
           <MiniStat
             label="Occupied"
-            value={summary.occupiedSlots}
+            value={occupiedSlots}
             tone="rose"
-            hint={`of ${summary.totalSlots} slots`}
+            hint={`of ${totalSlots} slots`}
             icon={Car}
-            progress={
-              summary.totalSlots > 0 ? (summary.occupiedSlots / summary.totalSlots) * 100 : 0
-            }
+            progress={totalSlots > 0 ? (occupiedSlots / totalSlots) * 100 : 0}
           />
           <MiniStat
             label="Available"
-            value={summary.availableSlots}
+            value={availableSlots}
             tone="accent"
-            hint="ready to book"
+            hint={live && live.full ? 'FULL' : 'ready to book'}
             icon={CheckCircle2}
-            progress={
-              summary.totalSlots > 0 ? (summary.availableSlots / summary.totalSlots) * 100 : 0
-            }
+            progress={totalSlots > 0 ? (availableSlots / totalSlots) * 100 : 0}
           />
           <MiniStat
             label="Reserved"
-            value={summary.reservedSlots}
+            value={reservedSlots}
             tone="accent"
-            hint="upcoming"
+            hint="active bookings"
             icon={Building2}
-            progress={
-              summary.totalSlots > 0 ? (summary.reservedSlots / summary.totalSlots) * 100 : 0
-            }
+            progress={totalSlots > 0 ? (reservedSlots / totalSlots) * 100 : 0}
           />
           <MiniStat
             label="ANPR reads"
-            value={livePlateReads.length || camerasCount}
-            tone={livePlateReads.length > 0 ? 'accent' : 'default'}
-            hint={livePlateReads.length > 0 ? 'plate reads loaded' : 'cameras registered'}
+            value={anprReads}
+            tone={anprReads > 0 ? 'accent' : 'default'}
+            hint={anprHint}
             icon={Camera}
             visual={
-              <PulseWave
-                active={livePlateReads.length > 0 || camerasCount > 0}
-                className="h-5 w-full"
+              <EqualizerBars
+                values={[occupiedSlots, availableSlots, reservedSlots, anprReads]}
+                className="h-5"
               />
             }
           />
@@ -311,7 +341,7 @@ export function ManagerDashboardPanels({
           numericValue={occupancyPercent / 100}
           numberFormat={{ style: 'percent', maximumFractionDigits: 0 }}
           accent="turquoise"
-          sublabel={`${summary.occupiedSlots + summary.reservedSlots} of ${summary.totalSlots} slots engaged`}
+          sublabel={`${occupiedSlots + reservedSlots} of ${totalSlots} slots engaged`}
           aside={<RadialGauge value={occupancyPercent} size={58} />}
           progress={occupancyPercent}
         />

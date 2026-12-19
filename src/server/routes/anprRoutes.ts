@@ -21,7 +21,7 @@ async function engineReport() {
     engine: {
       name: 'fast-alpr + OpenCV (local)',
       runtime: 'Python worker',
-      detector: (process.env.ANPR_DETECTOR_MODEL || 'yolo-v9-s-608-license-plate-end2end').trim(),
+      detector: (process.env.ANPR_DETECTOR_MODEL || 'yolo-v9-t-384-license-plate-end2end').trim(),
       ocr: (process.env.ANPR_OCR_MODEL || 'cct-s-v2-global-model').trim(),
       cloud: 'none',
     },
