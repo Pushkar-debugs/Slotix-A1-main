@@ -15,6 +15,7 @@ import { apiRequest } from '../../services/api';
 import { useToast } from '../../components/Toast';
 import { SectionHeader, SurfaceCard, StatTile, MiniStat, ActionButton } from '../../components/ui/SlotixUI';
 import { MorphActionButton } from '../../components/MorphActionButton';
+import { GlassSelect } from '../../components/GlassSelect';
 import { LiveOperationsClock } from '../dashboards/LiveOperationsClock';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { DEMO_MANAGER_FEEDBACK, DEMO_MANAGER_TICKETS } from '../../lib/demoData';
@@ -412,8 +413,8 @@ export function ManagerTimePanel(_props: { locations: ManagerLocationOption[] })
                     ₹{(Number(row.amountCents || 0) / 100).toLocaleString('en-IN')}
                   </td>
                   <td className="p-3">
-                    <select
-                      className={`${inputClass} max-w-[130px]`}
+                    <GlassSelect
+                      className="w-full max-w-[130px] text-xs"
                       value={methodDraft[row.id] ?? 'cash'}
                       disabled={busy === `paylater-${row.id}`}
                       onChange={(event) =>
@@ -426,7 +427,7 @@ export function ManagerTimePanel(_props: { locations: ManagerLocationOption[] })
                     >
                       <option value="cash">Cash</option>
                       <option value="online">Online</option>
-                    </select>
+                    </GlassSelect>
                   </td>
                   <td className="p-3 text-right">
                     <ActionButton
@@ -556,8 +557,9 @@ export function ManagerTimePanel(_props: { locations: ManagerLocationOption[] })
 
       <div className="flex flex-wrap items-center gap-2">
         <SlidersHorizontal className="w-4 h-4 text-[#94a3b8]" />
-        <select
-          className={`${inputClass} max-w-xs`}
+        <GlassSelect
+          aria-label="Filter overstays by facility"
+          className="w-full max-w-xs text-xs"
           value={locationFilter}
           onChange={(e) => setLocationFilter(e.target.value)}
         >
@@ -567,7 +569,7 @@ export function ManagerTimePanel(_props: { locations: ManagerLocationOption[] })
               {name}
             </option>
           ))}
-        </select>
+        </GlassSelect>
       </div>
 
       {visible.length === 0 ? (
@@ -865,8 +867,9 @@ export function ManagerFeedbackPanel(_props: { locations: ManagerLocationOption[
 
       <div className="flex flex-wrap items-center gap-2">
         <ShieldAlert className="w-4 h-4 text-[#94a3b8]" />
-        <select
-          className={`${inputClass} max-w-xs`}
+        <GlassSelect
+          aria-label="Filter support reports by status"
+          className="w-full max-w-xs text-xs"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
         >
@@ -874,7 +877,7 @@ export function ManagerFeedbackPanel(_props: { locations: ManagerLocationOption[
           <option value="open">Open</option>
           <option value="in_review">In Progress</option>
           <option value="resolved">Resolved</option>
-        </select>
+        </GlassSelect>
         <span className="text-[11px] text-[#64748b]">
           {visibleTickets.length} report{visibleTickets.length === 1 ? '' : 's'} · {feedback.length} rating{feedback.length === 1 ? '' : 's'}
         </span>
@@ -938,8 +941,9 @@ export function ManagerFeedbackPanel(_props: { locations: ManagerLocationOption[
                   value={notes[`ticket-${item.ticket.id}`] || ''}
                   onChange={(e) => setNotes({ ...notes, [`ticket-${item.ticket.id}`]: e.target.value })}
                 />
-                <select
-                  className={`${inputClass} max-w-[170px]`}
+                <GlassSelect
+                  aria-label={`Status for report ${item.ticket.reportRef}`}
+                  className="w-full max-w-[170px] text-xs"
                   value={item.ticket.status}
                   disabled={busy === `ticket-${item.ticket.id}`}
                   onChange={(e) => void updateTicket(item.ticket.id, e.target.value)}
@@ -948,7 +952,7 @@ export function ManagerFeedbackPanel(_props: { locations: ManagerLocationOption[
                   <option value="in_review">In Progress</option>
                   <option value="resolved">Resolved</option>
                   <option value="closed">Closed</option>
-                </select>
+                </GlassSelect>
               </div>
 
               <button

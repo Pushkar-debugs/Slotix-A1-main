@@ -45,6 +45,7 @@ import {
   UsageMeter,
   chartAxisProps,
 } from '../../components/ui/SlotixUI';
+import { GlassSelect } from '../../components/GlassSelect';
 import { DashboardHeroArt } from './DashboardHeroArt';
 import { PaymentRecord, SupportReport } from '../../types/slotix';
 import { formatCurrency, formatCurrencyCompact, formatDateTime } from '../../utils/format';
@@ -446,23 +447,24 @@ export function AdminDashboardPanels({
         icon={Activity}
         action={
           locations && locations.length > 0 && onSelectLocation ? (
-            <label className="flex items-center gap-2 text-[11px] text-[#94a3b8]">
+            <div className="flex items-center gap-2 text-[11px] text-[#94a3b8]">
               <span className="hidden sm:inline">Facility</span>
-              <select
-                value={selectedLocationId ?? ''}
+              <GlassSelect
+                aria-label="Facility"
+                value={selectedLocationId !== undefined && selectedLocationId !== null ? String(selectedLocationId) : ''}
                 onChange={(event) => {
                   const nextId = Number(event.target.value);
                   if (Number.isInteger(nextId) && nextId > 0) onSelectLocation(nextId);
                 }}
-                className="rounded-lg border border-[#2e323c] bg-[#13151b] px-2.5 py-1.5 text-xs text-[#f8fafc]"
+                className="min-w-[190px] text-xs"
               >
                 {locations.map((location) => (
                   <option key={location.id} value={location.id}>
                     {location.code ? `${location.code} — ${location.name}` : location.name}
                   </option>
                 ))}
-              </select>
-            </label>
+              </GlassSelect>
+            </div>
           ) : undefined
         }
       >

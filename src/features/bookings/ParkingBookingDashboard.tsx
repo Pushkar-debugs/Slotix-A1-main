@@ -25,6 +25,8 @@ import { apiRequest } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../components/Toast';
 import { ActionButton, SkeletonBlock } from '../../components/ui/SlotixUI';
+import { GlassDatePicker } from '../../components/GlassDateRangePicker';
+import { GlassSelect } from '../../components/GlassSelect';
 import { UpiPaymentPanel } from '../../components/UpiPaymentPanel';
 import {
   buildLocalBooking,
@@ -954,14 +956,14 @@ export function ParkingBookingDashboard({
             </div>
 
             <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
-              <select
+              <GlassSelect
                 aria-label="Select parking facility"
-                value={activeLocation.id}
+                value={String(activeLocation.id)}
                 onChange={(e) => {
                   setSelectedLocationId(Number(e.target.value));
                   setSelectedSlotId(null);
                 }}
-                className="flex-1 sm:flex-none w-full sm:w-auto sm:max-w-[240px] min-h-[40px] rounded-xl bg-[#1a1e28] border border-[#2e323c] px-3 py-2 text-xs font-medium text-[#f8fafc] cursor-pointer"
+                className="flex-1 sm:flex-none w-full sm:w-auto sm:max-w-[260px] min-h-[40px] text-xs font-medium"
               >
                 {locations.map((loc) => (
                   <option key={loc.id} value={loc.id}>
@@ -969,7 +971,7 @@ export function ParkingBookingDashboard({
                     {loc.isDemoData ? ' [Demo]' : ''} ({formatCurrency(loc.hourlyRateCents, loc.currency)}/h)
                   </option>
                 ))}
-              </select>
+              </GlassSelect>
               <button
                 type="button"
                 onClick={() => {
@@ -1143,17 +1145,17 @@ export function ParkingBookingDashboard({
                   >
                     Tomorrow
                   </button>
-                  <input
-                    type="date"
+                  <GlassDatePicker
                     aria-label="Booking date"
                     min={todayStr}
+                    allowClear={false}
                     value={selectedDate}
-                    onChange={(e) => {
-                      const nextDate = e.target.value || todayStr;
+                    onChange={(next) => {
+                      const nextDate = next || todayStr;
                       setSelectedDate(nextDate);
                       setUseInstantNow(nextDate === todayStr);
                     }}
-                    className="min-h-[38px] rounded-lg bg-[#1a1e28] border border-[#2e323c] px-2.5 py-1.5 text-xs font-mono text-[#f8fafc] cursor-pointer"
+                    className="min-h-[38px] text-xs font-mono"
                   />
                 </div>
               </div>
@@ -1285,15 +1287,16 @@ export function ParkingBookingDashboard({
                     onChange={(e) => setNewPlate(e.target.value)}
                     className="min-h-[40px] rounded-lg bg-[#1a1e28] border border-[#2e323c] px-2.5 py-2 text-[#f8fafc] uppercase font-mono"
                   />
-                  <select
+                  <GlassSelect
+                    aria-label="Vehicle type"
                     value={newType}
                     onChange={(e) => setNewType(e.target.value as 'car' | 'suv' | 'motorcycle')}
-                    className="min-h-[40px] rounded-lg bg-[#1a1e28] border border-[#2e323c] px-2.5 py-2 text-[#f8fafc]"
+                    className="min-h-[40px] w-full text-xs"
                   >
                     <option value="car">Car / Sedan</option>
                     <option value="suv">SUV</option>
                     <option value="motorcycle">Motorcycle</option>
-                  </select>
+                  </GlassSelect>
                   <input
                     required
                     placeholder="Make"

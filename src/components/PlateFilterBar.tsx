@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { CalendarClock, Search, X } from 'lucide-react';
 import type { PlateQueryState, PlateRangeKey } from '../lib/plateDetections';
 import { VoiceSearchButton } from './SearchMotion';
+import { GlassDatePicker } from './GlassDateRangePicker';
 
 interface PlateFilterBarProps {
   value: PlateQueryState;
@@ -130,27 +131,37 @@ export function PlateFilterBar({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <label className="flex items-center gap-1.5 text-[10px] font-medium text-[#94a3b8]">
+        <div className="flex items-center gap-1.5 text-[10px] font-medium text-[#94a3b8]">
           <CalendarClock className="h-3.5 w-3.5 text-[#e07a5f]" />
-          From
-          <input
-            type="datetime-local"
+          <span>From</span>
+          <GlassDatePicker
+            includeTime
+            compact
+            defaultTime="00:00"
             value={value.from}
-            onChange={(e) => onChange({ ...value, from: e.target.value, range: 'all' })}
+            rangeFrom={value.from}
+            rangeTo={value.to}
+            placeholder="Start date & time"
             aria-label="Filter detections from date and time"
-            className="h-8 rounded-lg border border-[#2e323c] bg-[#090a0d] px-2 text-[10.5px] text-[#f8fafc] focus:border-[#e07a5f] focus:outline-none"
+            className="min-w-[165px]"
+            onChange={(next) => onChange({ ...value, from: next, range: 'all' })}
           />
-        </label>
-        <label className="flex items-center gap-1.5 text-[10px] font-medium text-[#94a3b8]">
-          To
-          <input
-            type="datetime-local"
+        </div>
+        <div className="flex items-center gap-1.5 text-[10px] font-medium text-[#94a3b8]">
+          <span>To</span>
+          <GlassDatePicker
+            includeTime
+            compact
+            defaultTime="23:59"
             value={value.to}
-            onChange={(e) => onChange({ ...value, to: e.target.value, range: 'all' })}
+            rangeFrom={value.from}
+            rangeTo={value.to}
+            placeholder="End date & time"
             aria-label="Filter detections to date and time"
-            className="h-8 rounded-lg border border-[#2e323c] bg-[#090a0d] px-2 text-[10.5px] text-[#f8fafc] focus:border-[#e07a5f] focus:outline-none"
+            className="min-w-[165px]"
+            onChange={(next) => onChange({ ...value, to: next, range: 'all' })}
           />
-        </label>
+        </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {actions}
           {typeof resultCount === 'number' && (

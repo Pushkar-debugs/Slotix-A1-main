@@ -18,6 +18,8 @@ import {
 } from 'recharts';
 import { BarChart3, Check, Download, RefreshCw } from 'lucide-react';
 import { MorphActionButton } from '../../components/MorphActionButton';
+import { GlassDateRangePicker, type DateRangeValue } from '../../components/GlassDateRangePicker';
+import { GlassSelect } from '../../components/GlassSelect';
 import { apiRequest } from '../../services/api';
 import { useToast } from '../../components/Toast';
 import {
@@ -130,6 +132,10 @@ export function ManagerAnalyticsPanel({ locations }: { locations: ManagerLocatio
   const { notify } = useToast();
   const [from, setFrom] = useState(isoDaysAgo(29));
   const [to, setTo] = useState(isoToday());
+  const [rangeDraft, setRangeDraft] = useState<DateRangeValue>(() => ({
+    from: isoDaysAgo(29),
+    to: isoToday(),
+  }));
   const [locationId, setLocationId] = useState('');
   const [data, setData] = useState<AnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -183,30 +189,33 @@ export function ManagerAnalyticsPanel({ locations }: { locations: ManagerLocatio
 
       <SurfaceCard className="slotix-panel p-4">
         <div className="flex flex-wrap items-end gap-3">
-          <label className="text-[11px] text-[#94a3b8]">
-            From
-            <input
-              type="date"
-              value={from}
-              onChange={(e) => setFrom(e.target.value)}
-              className="mt-1 block rounded-lg border border-[#2e323c] bg-[#13151b] px-3 py-2 text-xs text-[#f8fafc]"
-            />
-          </label>
-          <label className="text-[11px] text-[#94a3b8]">
-            To
-            <input
-              type="date"
-              value={to}
-              onChange={(e) => setTo(e.target.value)}
-              className="mt-1 block rounded-lg border border-[#2e323c] bg-[#13151b] px-3 py-2 text-xs text-[#f8fafc]"
-            />
-          </label>
-          <label className="text-[11px] text-[#94a3b8]">
-            Facility
-            <select
+          <GlassDateRangePicker
+            compact
+            fromLabel="From"
+            toLabel="To"
+            value={rangeDraft}
+            onChange={(next) => {
+              setRangeDraft(next);
+              if (next.from && next.to) {
+                setFrom(next.from);
+                setTo(next.to);
+              }
+            }}
+            onToday={() => {
+              const today = isoToday();
+              setRangeDraft({ from: today, to: today });
+              setFrom(today);
+              setTo(today);
+            }}
+            className="min-w-[270px]"
+          />
+          <div className="text-[11px] text-[#94a3b8]">
+            <span className="block mb-1">Facility</span>
+            <GlassSelect
+              aria-label="Facility"
               value={locationId}
               onChange={(e) => setLocationId(e.target.value)}
-              className="mt-1 block rounded-lg border border-[#2e323c] bg-[#13151b] px-3 py-2 text-xs text-[#f8fafc] min-w-[200px]"
+              className="h-8 min-w-[210px] text-xs"
             >
               <option value="">All assigned facilities</option>
               {locations.map((location) => (
@@ -214,8 +223,8 @@ export function ManagerAnalyticsPanel({ locations }: { locations: ManagerLocatio
                   {location.name} ({location.code})
                 </option>
               ))}
-            </select>
-          </label>
+            </GlassSelect>
+          </div>
           <div className="flex flex-wrap gap-2 ml-auto">
             {[
               { label: 'Last 7 days', days: 7 },
@@ -226,8 +235,11 @@ export function ManagerAnalyticsPanel({ locations }: { locations: ManagerLocatio
                 key={preset.days}
                 type="button"
                 onClick={() => {
-                  setFrom(isoDaysAgo(preset.days - 1));
-                  setTo(isoToday());
+                  const nextFrom = isoDaysAgo(preset.days - 1);
+                  const nextTo = isoToday();
+                  setRangeDraft({ from: nextFrom, to: nextTo });
+                  setFrom(nextFrom);
+                  setTo(nextTo);
                 }}
                 className="rounded-lg border border-[#2e323c] bg-[#13151b] px-3 py-2 text-[11px] text-[#cbd5e1] hover:border-[#e07a5f]/50 cursor-pointer"
               >

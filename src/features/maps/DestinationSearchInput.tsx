@@ -198,7 +198,7 @@ export function DestinationSearchInput({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.99 }}
             transition={{ duration: reducedMotion ? 0 : 0.16, ease: [0.22, 1, 0.36, 1] }}
-            className="absolute left-0 right-0 mt-1.5 z-40 rounded-lg border border-[#2e323c] bg-[#13151b] shadow-2xl overflow-hidden divide-y divide-[#262932]/80 max-h-60 overflow-y-auto"
+            className="obs-scroll absolute left-0 right-0 mt-1.5 z-40 rounded-xl border border-[#E07A5F]/25 bg-[#0D0F14]/95 shadow-[0_24px_60px_rgba(0,0,0,0.68)] backdrop-blur-xl overflow-hidden divide-y divide-white/[0.06] max-h-60 overflow-y-auto"
           >
             {isLoading
               ? [0, 1, 2].map((row) => (

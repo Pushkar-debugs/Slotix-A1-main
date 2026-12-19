@@ -1047,7 +1047,10 @@ gmp-place-autocomplete {
 
 button:focus-visible,
 a:focus-visible,
-[role='option']:focus-visible {
+[role='option']:focus-visible,
+[role='menuitem']:focus-visible,
+[role='listbox']:focus-visible,
+[role='menu']:focus-visible {
   outline: 1px solid rgba(224, 122, 95, 0.6);
   outline-offset: 2px;
 }

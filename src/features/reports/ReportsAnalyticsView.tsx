@@ -22,7 +22,6 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   Check,
-  ChevronDown,
   Download,
   FileCheck,
   Gauge,
@@ -36,6 +35,7 @@ import {
   Timer,
 } from 'lucide-react';
 import { PlateBadge } from '../../components/PlateBadge';
+import { GlassSelect } from '../../components/GlassSelect';
 import { useToast } from '../../components/Toast';
 import { AnimatedNumber, EmptyState, Sparkline } from '../../components/ui/SlotixUI';
 import { formatCurrency, formatDateTime } from '../../utils/format';
@@ -358,23 +358,20 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
           })}
         </div>
 
-        <div className="relative">
-          <MapPin className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748b]" />
-          <select
-            value={locationId}
-            onChange={(event) => setLocationId(event.target.value)}
-            aria-label="Filter by location"
-            className="h-8 min-w-[164px] appearance-none rounded-lg border border-white/[0.07] bg-[#13151b] pl-8 pr-7 text-[11px] font-medium text-[#cbd5e1] hover:border-white/[0.14] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e07a5f] cursor-pointer"
-          >
-            <option value="">All Locations</option>
-            {locations.map((location) => (
-              <option key={location.id} value={location.id}>
-                {location.name}
-              </option>
-            ))}
-          </select>
-          <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748b]" />
-        </div>
+        <GlassSelect
+          value={locationId}
+          onChange={(event) => setLocationId(event.target.value)}
+          aria-label="Filter by location"
+          leadingIcon={<MapPin className="h-3.5 w-3.5" />}
+          className="h-8 min-w-[170px] text-[11px] font-medium"
+        >
+          <option value="">All Locations</option>
+          {locations.map((location) => (
+            <option key={location.id} value={location.id}>
+              {location.name}
+            </option>
+          ))}
+        </GlassSelect>
 
         <div className="ml-auto flex items-center gap-2">
           {data && (
@@ -1413,21 +1410,18 @@ function OverstayCard({
               className="h-7 w-[150px] rounded-lg border border-white/[0.07] bg-[#151820] pl-7 pr-2 text-[11px] text-[#f8fafc] placeholder:text-[#64748b] hover:border-white/[0.14] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e07a5f]"
             />
           </div>
-          <div className="relative">
-            <select
-              value={severity}
-              onChange={(event) => onSeverityChange(event.target.value as typeof severity)}
-              aria-label="Filter overstays by severity"
-              className="h-7 appearance-none rounded-lg border border-white/[0.07] bg-[#151820] pl-2 pr-6 text-[11px] text-[#cbd5e1] hover:border-white/[0.14] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e07a5f] cursor-pointer"
-            >
-              <option value="all">All severity</option>
-              <option value="15–30m">15–30m</option>
-              <option value="30–60m">30–60m</option>
-              <option value="1–2h">1–2h</option>
-              <option value="2h+">2h+</option>
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[#64748b]" />
-          </div>
+          <GlassSelect
+            value={severity}
+            onChange={(event) => onSeverityChange(event.target.value as typeof severity)}
+            aria-label="Filter overstays by severity"
+            className="h-7 min-w-[125px] text-[11px]"
+          >
+            <option value="all">All severity</option>
+            <option value="15–30m">15–30m</option>
+            <option value="30–60m">30–60m</option>
+            <option value="1–2h">1–2h</option>
+            <option value="2h+">2h+</option>
+          </GlassSelect>
           <button
             type="button"
             onClick={onExport}
