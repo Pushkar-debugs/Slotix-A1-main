@@ -53,6 +53,26 @@ export function onSlotixSoundPreference(
   return () => window.removeEventListener(PREFERENCE_EVENT, handler);
 }
 
+const SOUND_PULSE_EVENT = 'slotix:sound-pulse';
+
+/** Pulses the top-bar Sound ON icon waves only when audio is currently enabled. */
+export function triggerSlotixSoundWavePulse(): void {
+  if (typeof window === 'undefined' || !isSlotixSoundEnabled()) return;
+  try {
+    window.dispatchEvent(new CustomEvent(SOUND_PULSE_EVENT, { detail: { ts: Date.now() } }));
+  } catch {
+    // CustomEvent unsupported.
+  }
+}
+
+/** Subscribes to scoped live-detection wave pulse events. Returns unsubscribe. */
+export function onSlotixSoundWavePulse(listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  const handler = () => listener();
+  window.addEventListener(SOUND_PULSE_EVENT, handler);
+  return () => window.removeEventListener(SOUND_PULSE_EVENT, handler);
+}
+
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   if (audioContext) return audioContext;

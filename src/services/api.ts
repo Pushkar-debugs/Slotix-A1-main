@@ -86,13 +86,28 @@ export async function getAuthHeaders(): Promise<Record<string, string>> {
   return headers;
 }
 
+async function performAuthenticatedBlobFetch(path: string): Promise<Response> {
+  let res = await performFetch(path, 'GET', undefined, true, false);
+  if (res.status === 401 && forceRefreshTokenProvider) {
+    try {
+      const refreshedToken = await forceRefreshTokenProvider();
+      if (refreshedToken) {
+        res = await performFetch(path, 'GET', undefined, true, true);
+      }
+    } catch {
+      // Force refresh failed; return original 401 response below.
+    }
+  }
+  return res;
+}
+
 /**
  * Fetches an authenticated binary resource (camera snapshot) as a Blob.
  * Returns null for any non-image or failed response so callers can render an
  * honest placeholder instead of a broken image.
  */
 export async function apiBlob(path: string): Promise<Blob | null> {
-  const res = await performFetch(path, 'GET', undefined, true, false);
+  const res = await performAuthenticatedBlobFetch(path);
   if (!res.ok) return null;
   const contentType = res.headers.get('content-type') || '';
   if (!contentType.startsWith('image/')) return null;
@@ -106,19 +121,19 @@ export async function apiBlob(path: string): Promise<Blob | null> {
  */
 export async function apiBlobWithError(
   path: string
-): Promise<{ blob: Blob } | { error: string }> {
-  const res = await performFetch(path, 'GET', undefined, true, false);
+): Promise<{ blob: Blob } | { error: string; status?: number }> {
+  const res = await performAuthenticatedBlobFetch(path);
   const contentType = res.headers.get('content-type') || '';
   if (!res.ok) {
     if (contentType.includes('application/json')) {
       const data = await res.json().catch(() => null);
       const message = data && typeof data.error === 'string' ? data.error : '';
-      if (message) return { error: message };
+      if (message) return { error: message, status: res.status };
     }
-    return { error: `The server could not capture a frame (HTTP ${res.status}).` };
+    return { error: `The server could not load image (HTTP ${res.status}).`, status: res.status };
   }
   if (!contentType.startsWith('image/')) {
-    return { error: 'The server did not return an image frame from this camera.' };
+    return { error: 'The server did not return a valid image.', status: res.status };
   }
   return { blob: await res.blob() };
 }
@@ -131,6 +146,12 @@ const inflightGets = new Map<string, Promise<unknown>>();
 export function clearApiCache(): void {
   getCache.clear();
   inflightGets.clear();
+  try {
+    // Let session-scoped caches (e.g. signed plate crop URLs) clear on sign-in changes.
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('slotix:api-cache-cleared'));
+  } catch {
+    // Event dispatch unavailable.
+  }
 }
 
 export async function apiRequest<T>(

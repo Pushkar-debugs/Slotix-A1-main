@@ -318,10 +318,18 @@ export function AnprActivityPanel({ onOpenSection }: { onOpenSection?: () => voi
         if (sseMode === 'none') void load();
       }
     };
+    const onEventsChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ deletedIds?: number[] }>).detail;
+      if (!Array.isArray(detail?.deletedIds) || detail.deletedIds.length === 0) return;
+      const deletedSet = new Set(detail.deletedIds);
+      setEvents((prev) => prev.filter((row) => !deletedSet.has(row.id)));
+    };
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('slotix:cctv-events-changed', onEventsChanged);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('slotix:cctv-events-changed', onEventsChanged);
       if (sseCleanupRef.current) sseCleanupRef.current();
     };
   }, [load, startSse, sseMode]);

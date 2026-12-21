@@ -14,6 +14,7 @@ import {
 } from '../../db/schema.ts';
 import { type AuthRequest, requireAuth, requireRole } from '../../middleware/auth.ts';
 import { createNotification } from '../notify.ts';
+import { readLogbookCropSettings, uploadPlateCrop } from '../plateCropStorage.ts';
 import { getCameraDirection, resolveEventTypeForDirection } from '../anpr/direction.ts';
 import { hasValidStateCode, validateIndianPlate } from '../anpr/plate.ts';
 import {
@@ -71,6 +72,9 @@ const heartbeats = new Map<number, WorkerHeartbeat>();
 // client closes it and we clean it up.
 type SseClient = {
   profileId: number;
+  isGlobalScope: boolean;
+  locationFilter: number | null;
+  locationIds: Set<number>;
   cameraIds: Set<number>;
   send: (data: string) => void;
 };
@@ -119,8 +123,8 @@ async function cameraIdsForLocations(locationIds: number[]): Promise<number[]> {
   return rows.map((row) => row.id);
 }
 
-/** Broadcast a new scan event only to SSE clients allowed to see that camera. */
-function broadcastScanEvent(event: {
+/** Broadcast a new scan event only to SSE clients allowed to see that facility/camera. */
+export function broadcastScanEvent(event: {
   id: number;
   plateText: string;
   confidence: number;
@@ -128,10 +132,18 @@ function broadcastScanEvent(event: {
   eventTimestamp: Date;
   detectedAt?: Date;
   cameraId: number;
+  cameraName?: string;
+  locationId: number;
+  locationName?: string;
+  cropImagePath?: string;
 }) {
   const row = JSON.stringify(event);
   for (const client of sseClients) {
-    if (client.cameraIds.has(event.cameraId)) {
+    const allowed = client.isGlobalScope
+      ? (!client.locationFilter || client.locationFilter === event.locationId) &&
+        (client.cameraIds.size === 0 || client.cameraIds.has(event.cameraId))
+      : client.cameraIds.has(event.cameraId) && client.locationIds.has(event.locationId);
+    if (allowed) {
       try {
         client.send(row);
       } catch {
@@ -273,11 +285,13 @@ anprWorkerRouter.post('/scans', requireWorkerToken, async (req, res) => {
           id: cameras.id,
           name: cameras.name,
           locationId: cameras.locationId,
+          locationName: parkingLocations.name,
           zoneId: cameras.zoneId,
           direction: cameras.direction,
           enabled: cameras.enabled,
         })
         .from(cameras)
+        .innerJoin(parkingLocations, eq(cameras.locationId, parkingLocations.id))
         .where(eq(cameras.id, cameraId))
         .limit(1)
     );
@@ -333,6 +347,30 @@ anprWorkerRouter.post('/scans', requireWorkerToken, async (req, res) => {
     const plateImageRef = cropBuffer ? await saveImage(cropBuffer, 'plate') : '';
     const vehicleImageRef = frameBuffer ? await saveImage(frameBuffer, 'frame') : '';
 
+    // Vehicle Logbook crop upload hook: store the small compressed crop in the
+    // private Supabase Storage bucket. Any failure is logged and swallowed so
+    // the text log always writes.
+    let cropImagePath = '';
+    if (cropBuffer) {
+      try {
+        const cropSettings = await readLogbookCropSettings();
+        if (cropSettings.enabled) {
+          cropImagePath =
+            (await uploadPlateCrop(cropBuffer, {
+              locationId: camera.locationId,
+              cameraId: camera.id,
+              detectedAt: eventTimestamp,
+            })) ?? '';
+        }
+      } catch (cropError) {
+        cropImagePath = '';
+        console.error(
+          '[ANPR Worker] Logbook crop upload skipped:',
+          cropError instanceof Error ? cropError.message : 'unknown'
+        );
+      }
+    }
+
     const direction = (camera.direction as 'entry' | 'exit' | 'both') || getCameraDirection(camera);
     const eventType = resolveEventTypeForDirection(direction).eventType;
     const sourceEventId = `${camera.id}:${validation.normalized}:${Math.floor(eventTimestamp.getTime() / 1000)}`;
@@ -355,6 +393,7 @@ anprWorkerRouter.post('/scans', requireWorkerToken, async (req, res) => {
           evidenceReference: vehicleImageRef,
           vehicleImageRef,
           plateImageRef,
+          cropImagePath,
         })
         .onConflictDoNothing({ target: cctvEvents.sourceEventId })
         .returning()
@@ -428,6 +467,10 @@ anprWorkerRouter.post('/scans', requireWorkerToken, async (req, res) => {
       eventTimestamp: event.eventTimestamp,
       detectedAt: event.detectedAt ?? event.eventTimestamp,
       cameraId: camera.id,
+      cameraName: camera.name,
+      locationId: camera.locationId,
+      locationName: camera.locationName,
+      cropImagePath,
     });
 
     // Forward the worker's measured OCR time to the console if the worker sent it.
@@ -468,34 +511,52 @@ anprWorkerRouter.post('/scans', requireWorkerToken, async (req, res) => {
  * on a timer. The feed is scoped to the caller's assigned facilities, and a
  * client can narrow it to one camera with ?cameraIds=6,8.
  */
-anprWorkerRouter.get('/scans/stream', requireAuth, requireRole('parking_manager', 'admin'), async (req: AuthRequest, res) => {
-  const assigned = req.assignedLocationIds ?? [];
-  const raw = String(req.query.cameraIds ?? '').trim();
-  const requested = raw
-    ? new Set(raw.split(',').map((s) => Number.parseInt(s.trim(), 10)).filter((n) => Number.isInteger(n) && n > 0))
-    : new Set<number>();
+anprWorkerRouter.get(
+  '/scans/stream',
+  requireAuth,
+  requireRole('parking_manager', 'admin', 'super_admin'),
+  async (req: AuthRequest, res) => {
+    const isGlobalScope =
+      req.effectiveRole === 'super_admin' || req.profile?.role === 'super_admin';
+    const assigned = req.assignedLocationIds ?? [];
+    const locationFilter = parseId(req.query.locationId);
+    const raw = String(req.query.cameraIds ?? '').trim();
+    const requested = raw
+      ? new Set(
+          raw
+            .split(',')
+            .map((s) => Number.parseInt(s.trim(), 10))
+            .filter((n) => Number.isInteger(n) && n > 0)
+        )
+      : new Set<number>();
 
-  let allowedCameraIds: number[] = [];
-  try {
-    allowedCameraIds = await cameraIdsForLocations(assigned);
-  } catch {
-    allowedCameraIds = [];
-  }
-  const allowedSet = new Set(allowedCameraIds);
-  const cameraIds =
-    requested.size > 0
-      ? new Set([...requested].filter((cameraId) => allowedSet.has(cameraId)))
-      : allowedSet;
-
-  const client: SseClient = {
-    profileId: req.profile?.id ?? 0,
-    cameraIds,
-    send(value) {
-      if (!res.writableEnded) {
-        res.write(`data: ${value}\n\n`);
+    let allowedCameraIds: number[] = [];
+    if (!isGlobalScope) {
+      try {
+        allowedCameraIds = await cameraIdsForLocations(assigned);
+      } catch {
+        allowedCameraIds = [];
       }
-    },
-  };
+    }
+    const allowedSet = new Set(allowedCameraIds);
+    const cameraIds = isGlobalScope
+      ? requested
+      : requested.size > 0
+        ? new Set([...requested].filter((cameraId) => allowedSet.has(cameraId)))
+        : allowedSet;
+
+    const client: SseClient = {
+      profileId: req.profile?.id ?? 0,
+      isGlobalScope,
+      locationFilter: isGlobalScope ? locationFilter : null,
+      locationIds: new Set(assigned),
+      cameraIds,
+      send(value) {
+        if (!res.writableEnded) {
+          res.write(`data: ${value}\n\n`);
+        }
+      },
+    };
 
   sseClients.add(client);
 

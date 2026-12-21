@@ -4,6 +4,8 @@ import type { Server } from 'node:http';
 import { createSlotixApp } from '../server.ts';
 import { db, pool } from '../src/db/index.ts';
 import {
+  bookings,
+  cctvEvents,
   managerLocationAssignments,
   parkingLocations,
   parkingSlots,
@@ -59,6 +61,15 @@ const USERS_BY_UID: Record<string, MockProfileRow> = {
     role: 'admin',
     status: 'active',
   },
+  'uid-admin-b': {
+    id: 302,
+    uid: 'uid-admin-b',
+    email: 'adminb@slotix.test',
+    fullName: 'Admin B',
+    phone: '',
+    role: 'admin',
+    status: 'active',
+  },
   'uid-super-admin-1': {
     id: 501,
     uid: 'uid-super-admin-1',
@@ -93,13 +104,171 @@ function makeChain(resultRows: unknown[]) {
   return chain;
 }
 
+function extractWhereFilters(node: unknown): {
+  ids: number[] | null;
+  locationIds: number[] | null;
+} {
+  let ids: number[] | null = null;
+  let locationIds: number[] | null = null;
+  let lastColumn: string | null = null;
+
+  function walk(curr: unknown) {
+    if (!curr || typeof curr !== 'object') return;
+    if (Array.isArray(curr)) {
+      for (const item of curr) walk(item);
+      return;
+    }
+    const obj = curr as Record<string, unknown>;
+    if (typeof obj.name === 'string' && 'table' in obj) {
+      lastColumn = obj.name;
+      return;
+    }
+    if ('value' in obj && !('queryChunks' in obj)) {
+      const vals = (Array.isArray(obj.value) ? obj.value : [obj.value])
+        .map((v) => Number(v))
+        .filter((n) => Number.isInteger(n) && n > 0);
+      if (vals.length > 0) {
+        if (lastColumn === 'id') {
+          ids = ids ? [...ids, ...vals] : vals;
+        } else if (lastColumn === 'location_id') {
+          locationIds = locationIds ? [...locationIds, ...vals] : vals;
+        }
+      }
+      return;
+    }
+    if (Array.isArray(obj.queryChunks)) {
+      for (const chunk of obj.queryChunks) {
+        walk(chunk);
+      }
+    }
+  }
+
+  walk(node);
+  return { ids, locationIds };
+}
+
 describe('Phase 2: Authentication, RBAC & IDOR Verification', () => {
   let server: Server;
   let baseUrl = '';
   let activeUid = 'uid-normal-1';
+  const nowDate = new Date();
+  let mockCctvRows: Array<{
+    id: number;
+    sourceSystem: string;
+    sourceCameraId: string;
+    locationId: number;
+    locationName: string;
+    locationCode: string;
+    zoneName: string;
+    cameraName: string;
+    sourceEventId: string;
+    eventType: string;
+    eventTimestamp: Date;
+    detectedAt: Date;
+    confidence: number;
+    plateText: string;
+    matchedBookingRef: string;
+    reviewStatus: string;
+    reviewNotes: string;
+    evidenceReference: string;
+    vehicleImageRef: string;
+    plateImageRef: string;
+    cropImagePath: string;
+    matchStatus: string;
+    sessionId: number | null;
+    bayRef: string;
+    createdAt: Date;
+  }> = [];
+
+  function resetMockCctvRows() {
+    mockCctvRows = [
+      {
+        id: 901,
+        sourceSystem: 'rtsp-anpr',
+        sourceCameraId: 'cam-1',
+        locationId: 1,
+        locationName: 'Downtown Garage',
+        locationCode: 'SF-01',
+        zoneName: 'Level 1',
+        cameraName: 'Entry Gate 1',
+        sourceEventId: 'evt-901',
+        eventType: 'vehicle_entry',
+        eventTimestamp: nowDate,
+        detectedAt: nowDate,
+        confidence: 0.96,
+        plateText: 'MH12AA1001',
+        matchedBookingRef: '',
+        reviewStatus: 'pending',
+        reviewNotes: '',
+        evidenceReference: '',
+        vehicleImageRef: '',
+        plateImageRef: '',
+        cropImagePath: '1/cam1-901.jpg',
+        matchStatus: 'unmatched',
+        sessionId: null,
+        bayRef: '',
+        createdAt: nowDate,
+      },
+      {
+        id: 902,
+        sourceSystem: 'rtsp-anpr',
+        sourceCameraId: 'cam-2',
+        locationId: 2,
+        locationName: 'Airport Annex',
+        locationCode: 'AP-02',
+        zoneName: 'Level 2',
+        cameraName: 'Entry Gate 2',
+        sourceEventId: 'evt-902',
+        eventType: 'vehicle_entry',
+        eventTimestamp: nowDate,
+        detectedAt: nowDate,
+        confidence: 0.94,
+        plateText: 'MH14BB2002',
+        matchedBookingRef: '',
+        reviewStatus: 'pending',
+        reviewNotes: '',
+        evidenceReference: '',
+        vehicleImageRef: '',
+        plateImageRef: '',
+        cropImagePath: '2/cam2-902.jpg',
+        matchStatus: 'unmatched',
+        sessionId: null,
+        bayRef: '',
+        createdAt: nowDate,
+      },
+      {
+        id: 903,
+        sourceSystem: 'rtsp-anpr',
+        sourceCameraId: 'cam-1',
+        locationId: 1,
+        locationName: 'Downtown Garage',
+        locationCode: 'SF-01',
+        zoneName: 'Level 1',
+        cameraName: 'Exit Gate 1',
+        sourceEventId: 'evt-903',
+        eventType: 'vehicle_exit',
+        eventTimestamp: nowDate,
+        detectedAt: nowDate,
+        confidence: 0.97,
+        plateText: 'MH12CC3003',
+        matchedBookingRef: '',
+        reviewStatus: 'pending',
+        reviewNotes: '',
+        evidenceReference: '',
+        vehicleImageRef: '',
+        plateImageRef: '',
+        cropImagePath: '1/cam1-903.jpg',
+        matchStatus: 'unmatched',
+        sessionId: null,
+        bayRef: '',
+        createdAt: nowDate,
+      },
+    ];
+  }
 
   before(async () => {
     process.env.NODE_ENV = 'production';
+    resetMockCctvRows();
 
     mock.method(adminAuth, 'verifyIdToken', async (token: string) => {
       if (token === 'expired-token') {
@@ -134,6 +303,10 @@ describe('Phase 2: Authentication, RBAC & IDOR Verification', () => {
       const keys = projection ? Object.keys(projection) : [];
       const selectStack = new Error().stack || '';
       let selectedTable: unknown = null;
+      let whereFilters: { ids: number[] | null; locationIds: number[] | null } = {
+        ids: null,
+        locationIds: null,
+      };
 
       const chain: Record<string, unknown> = {
         from: (table: unknown) => {
@@ -142,9 +315,13 @@ describe('Phase 2: Authentication, RBAC & IDOR Verification', () => {
         },
         innerJoin: () => chain,
         leftJoin: () => chain,
-        where: () => chain,
+        where: (condition: unknown) => {
+          whereFilters = extractWhereFilters(condition);
+          return chain;
+        },
         orderBy: () => chain,
-        limit: () => Promise.resolve(resolveRows()),
+        offset: () => chain,
+        limit: () => chain,
         then: (resolve: (val: unknown[]) => void, reject?: (err: unknown) => void) =>
           Promise.resolve(resolveRows()).then(resolve, reject),
       };
@@ -158,10 +335,26 @@ describe('Phase 2: Authentication, RBAC & IDOR Verification', () => {
           return [user];
         }
         if (selectedTable === managerLocationAssignments) {
+          if (user.uid === 'uid-admin-b') {
+            return [{ locationId: 2, name: 'Airport Annex', code: 'AP-02', fullName: user.fullName }];
+          }
           if (user.role === 'parking_manager' || user.role === 'admin') {
-            return [{ locationId: 1, name: 'Downtown Garage', code: 'SF-01' }];
+            return [{ locationId: 1, name: 'Downtown Garage', code: 'SF-01', fullName: user.fullName }];
           }
           return [];
+        }
+        if (selectedTable === cctvEvents) {
+          const matching = mockCctvRows.filter((row) => {
+            if (whereFilters.ids && !whereFilters.ids.includes(row.id)) return false;
+            if (whereFilters.locationIds && !whereFilters.locationIds.includes(row.locationId)) {
+              return false;
+            }
+            return true;
+          });
+          if (keys.includes('count')) {
+            return [{ count: matching.length }];
+          }
+          return matching;
         }
         if (selectedTable === parkingSlots) {
           // PATCH /slots/:slotId test targets slot 20 which belongs to unassigned
@@ -205,11 +398,74 @@ describe('Phase 2: Authentication, RBAC & IDOR Verification', () => {
             },
           ];
         }
+        if (selectedTable === bookings && whereFilters.ids?.includes(902)) {
+          // Admin B (location 2) Pay Later booking used for cross-tenant checks.
+          return [
+            {
+              id: 902,
+              bookingRef: 'SLX-PAYLATER-902',
+              locationId: 2,
+              slotId: 20,
+              userProfileId: 102,
+              vehicleId: 1,
+              status: 'confirmed',
+              paymentStatus: 'pending',
+              totalAmountCents: 12000,
+              startTime: nowDate,
+              endTime: new Date(nowDate.getTime() + 2 * 60 * 60 * 1000),
+            },
+          ];
+        }
         return [];
       }
 
       return chain;
     });
+
+    mock.method(db, 'insert', () => ({
+      values: () => ({
+        onConflictDoUpdate: () => ({
+          returning: async () => [{}],
+        }),
+        returning: async () => [{}],
+        then: (resolve: (val: unknown[]) => void) => Promise.resolve([{}]).then(resolve),
+      }),
+    }));
+
+    mock.method(db, 'delete', (table: unknown) => {
+      let whereFilters: { ids: number[] | null; locationIds: number[] | null } = {
+        ids: null,
+        locationIds: null,
+      };
+      const executeDelete = () => {
+        if (table !== cctvEvents) return [];
+        const removed: typeof mockCctvRows = [];
+        mockCctvRows = mockCctvRows.filter((row) => {
+          const matchesId = !whereFilters.ids || whereFilters.ids.includes(row.id);
+          const matchesLoc =
+            !whereFilters.locationIds || whereFilters.locationIds.includes(row.locationId);
+          if (matchesId && matchesLoc) {
+            removed.push(row);
+            return false;
+          }
+          return true;
+        });
+        return removed;
+      };
+      const deleteChain: Record<string, unknown> = {
+        where: (condition: unknown) => {
+          whereFilters = extractWhereFilters(condition);
+          return deleteChain;
+        },
+        returning: async () => executeDelete(),
+        then: (resolve: (val: unknown[]) => void, reject?: (err: unknown) => void) =>
+          Promise.resolve(executeDelete()).then(resolve, reject),
+      };
+      return deleteChain;
+    });
+
+    mock.method(db, 'execute', async () => []);
+    mock.method(db, 'transaction', async (fn: (tx: typeof db) => Promise<unknown>) => fn(db));
 
     const app = await createSlotixApp();
     server = app.listen(0, '127.0.0.1');
@@ -450,5 +706,189 @@ describe('Phase 2: Authentication, RBAC & IDOR Verification', () => {
       },
     });
     assert.equal(spoofedOwner.status, 403);
+  });
+
+  it('Pay Later confirmation enforces strict multi-tenant scope (Admin A cannot confirm Admin B booking)', async () => {
+    const adminCross = await fetch(`${baseUrl}/api/manager/ops/pay-later/902/confirm`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer uid-admin-1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ method: 'cash' }),
+    });
+    assert.equal(adminCross.status, 403);
+
+    const managerCross = await fetch(`${baseUrl}/api/manager/ops/pay-later/902/confirm`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer uid-manager-1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ method: 'upi' }),
+    });
+    assert.equal(managerCross.status, 403);
+  });
+
+  it('Vehicle Logbook & CCTV Delete Lockdown: managers read assigned logs only; only admin/super_admin can delete within scope', async () => {
+    resetMockCctvRows();
+
+    // 1. parking_manager CAN read Vehicle Logbook & CCTV events for their assigned facility (location 1)
+    const mgrLogbookRead = await fetch(`${baseUrl}/api/vehicle-logbook?range=all`, {
+      headers: { Authorization: 'Bearer uid-manager-1' },
+    });
+    assert.equal(mgrLogbookRead.status, 200);
+    const mgrLogbookBody = await mgrLogbookRead.json();
+    assert.ok(Array.isArray(mgrLogbookBody.visits) && mgrLogbookBody.visits.length > 0);
+    assert.ok(
+      mgrLogbookBody.visits.every((visit: { locationId: number }) => visit.locationId === 1)
+    );
+
+    const mgrCctvRead = await fetch(`${baseUrl}/api/cctv-events`, {
+      headers: { Authorization: 'Bearer uid-manager-1' },
+    });
+    assert.equal(mgrCctvRead.status, 200);
+
+    // 2. parking_manager MUST receive 403 on every delete & cleanup endpoint
+    const mgrLogbookSingleDel = await fetch(`${baseUrl}/api/vehicle-logbook/events/901`, {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer uid-manager-1' },
+    });
+    assert.equal(mgrLogbookSingleDel.status, 403);
+
+    const mgrLogbookBulkDel = await fetch(`${baseUrl}/api/vehicle-logbook/delete`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer uid-manager-1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ ids: [901] }),
+    });
+    assert.equal(mgrLogbookBulkDel.status, 403);
+
+    const mgrLogbookBulkPreview = await fetch(`${baseUrl}/api/vehicle-logbook/bulk-preview`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer uid-manager-1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ scope: 'filtered', view: 'paired' }),
+    });
+    assert.equal(mgrLogbookBulkPreview.status, 403);
+
+    const mgrLogbookCleanup = await fetch(`${baseUrl}/api/vehicle-logbook/cleanup`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer uid-manager-1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ retentionDays: 30 }),
+    });
+    assert.equal(mgrLogbookCleanup.status, 403);
+
+    const mgrCctvSingleDel = await fetch(`${baseUrl}/api/cctv-events/901`, {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer uid-manager-1' },
+    });
+    assert.equal(mgrCctvSingleDel.status, 403);
+
+    const mgrCctvBulkDel = await fetch(`${baseUrl}/api/cctv-events/bulk-delete`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer uid-manager-1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ ids: [901] }),
+    });
+    assert.equal(mgrCctvBulkDel.status, 403);
+
+    const mgrAliasDel = await fetch(`${baseUrl}/api/plate-detections/901`, {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer uid-manager-1' },
+    });
+    assert.equal(mgrAliasDel.status, 403);
+
+    const mgrAliasBulkDel = await fetch(`${baseUrl}/api/plate-detections/bulk-delete`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer uid-manager-1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ ids: [901] }),
+    });
+    assert.equal(mgrAliasBulkDel.status, 403);
+
+    // Admin previewing as parking_manager is also blocked from deleting
+    const adminPreviewMgrDel = await fetch(`${baseUrl}/api/vehicle-logbook/events/901`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: 'Bearer uid-admin-1',
+        'x-slotix-role-view': 'parking_manager',
+      },
+    });
+    assert.equal(adminPreviewMgrDel.status, 403);
+
+    // 3. Cross-tenant Admin A -> Admin B delete must remain blocked (403)
+    const crossTenantLogbookSingle = await fetch(`${baseUrl}/api/vehicle-logbook/events/902`, {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer uid-admin-1' },
+    });
+    assert.equal(crossTenantLogbookSingle.status, 403);
+
+    const crossTenantLogbookBulk = await fetch(`${baseUrl}/api/vehicle-logbook/delete`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer uid-admin-1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ ids: [902] }),
+    });
+    assert.equal(crossTenantLogbookBulk.status, 403);
+
+    const crossTenantCctvSingle = await fetch(`${baseUrl}/api/cctv-events/902`, {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer uid-admin-1' },
+    });
+    assert.equal(crossTenantCctvSingle.status, 403);
+
+    const crossTenantCctvBulk = await fetch(`${baseUrl}/api/cctv-events/bulk-delete`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer uid-admin-1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ ids: [902] }),
+    });
+    assert.equal(crossTenantCctvBulk.status, 403);
+
+    // 4. Authorized Admin A CAN delete within own facility (location 1)
+    const ownAdminDel = await fetch(`${baseUrl}/api/vehicle-logbook/events/901`, {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer uid-admin-1' },
+    });
+    assert.equal(ownAdminDel.status, 200);
+    const ownAdminBody = await ownAdminDel.json();
+    assert.deepEqual(ownAdminBody.deletedIds, [901]);
+
+    // 5. Super Admin CAN delete across facilities (location 1 & location 2)
+    const ownerDelLoc1 = await fetch(`${baseUrl}/api/vehicle-logbook/events/903`, {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer uid-super-admin-1' },
+    });
+    assert.equal(ownerDelLoc1.status, 200);
+    const ownerDelLoc1Body = await ownerDelLoc1.json();
+    assert.deepEqual(ownerDelLoc1Body.deletedIds, [903]);
+
+    const ownerCctvDelLoc2 = await fetch(`${baseUrl}/api/cctv-events/bulk-delete`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer uid-super-admin-1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ ids: [902] }),
+    });
+    assert.equal(ownerCctvDelLoc2.status, 200);
+    const ownerCctvBody = await ownerCctvDelLoc2.json();
+    assert.deepEqual(ownerCctvBody.deletedIds, [902]);
   });
 });

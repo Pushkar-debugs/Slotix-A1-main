@@ -20,6 +20,7 @@ import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { DEMO_SA_LOCATIONS } from '../../lib/demoData';
 import { HoldToDelete } from '../../components/HoldToDelete';
 import { MorphActionButton } from '../../components/MorphActionButton';
+import { RefreshParkingLane, useRefreshAnimation } from '../../components/RefreshParkingLane';
 import { GlassSelect } from '../../components/GlassSelect';
 import { SaLocation } from './types';
 import { StaggerView } from '../../components/StaggerView';
@@ -487,8 +488,11 @@ export function InfrastructureManager({ locationFilter }: InfrastructureManagerP
     }
   };
 
+  const refreshLane = useRefreshAnimation();
+
   return (
     <StaggerView className="space-y-4">
+      <div>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-xl font-bold tracking-tight text-[#f8fafc]">Parking Infrastructure &amp; Locations</h1>
@@ -523,8 +527,9 @@ export function InfrastructureManager({ locationFilter }: InfrastructureManagerP
             size="sm"
             label="Refresh"
             actionIcon={Check}
+            loading={refreshLane.isRefreshing}
             loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
-            onAction={() => load()}
+            onClick={() => void refreshLane.run(() => load())}
           />
           <MorphActionButton
             type="button"
@@ -536,6 +541,8 @@ export function InfrastructureManager({ locationFilter }: InfrastructureManagerP
             className="rounded-lg px-4 py-2"
           />
         </div>
+      </div>
+      <RefreshParkingLane isRefreshing={refreshLane.isRefreshing} />
       </div>
 
       {error && (

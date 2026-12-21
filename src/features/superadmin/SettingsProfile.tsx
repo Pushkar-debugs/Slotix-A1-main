@@ -1,11 +1,12 @@
 import { startTransition, useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { Car, Cctv, KeyRound, Lock, RotateCcw, Save, ShieldCheck, UserCheck, UserRound } from 'lucide-react';
+import { BookOpen, Car, Cctv, KeyRound, Lock, RotateCcw, Save, ShieldCheck, UserCheck, UserRound } from 'lucide-react';
 import { MorphActionButton } from '../../components/MorphActionButton';
 import { apiRequest } from '../../services/api';
 import { UserProfile } from '../../types/slotix';
 import { AvatarEditor } from '../../components/ProfileAvatar';
 import { StaggerView } from '../../components/StaggerView';
+import { CropStorageSettingsCard } from '../logbook/CropStorageSettingsCard';
 import {
   CardHeader,
   Field,
@@ -28,7 +29,7 @@ const DEFAULT_PREFERENCES: Preferences = {
   compactTables: false,
 };
 
-type SettingsTab = 'profile' | 'password' | 'preferences';
+type SettingsTab = 'profile' | 'password' | 'preferences' | 'logbook';
 
 const SETTINGS_TABS: Array<{
   id: SettingsTab;
@@ -38,6 +39,7 @@ const SETTINGS_TABS: Array<{
   { id: 'profile', label: 'Profile details', icon: UserRound },
   { id: 'password', label: 'Password', icon: KeyRound },
   { id: 'preferences', label: 'Preferences', icon: ShieldCheck },
+  { id: 'logbook', label: 'Logbook & Crop Storage', icon: BookOpen },
 ];
 
 function readPreferences(): Preferences {
@@ -314,6 +316,12 @@ export function SettingsProfile({ profile, onProfileUpdated }: SettingsProfilePr
               />
             </div>
           </div>
+        </section>
+      )}
+
+      {tab === 'logbook' && (
+        <section className={`${card} slotix-profile-card slotix-tab-in max-w-2xl`}>
+          <CropStorageSettingsCard />
         </section>
       )}
 

@@ -53,6 +53,7 @@ import {
 import { useReportsData } from './useReportsData';
 import { StaggerView } from '../../components/StaggerView';
 import { MorphActionButton } from '../../components/MorphActionButton';
+import { RefreshParkingLane, useRefreshAnimation } from '../../components/RefreshParkingLane';
 
 type ReportCategory = 'all' | 'traffic' | 'revenue' | 'capacity';
 
@@ -217,6 +218,7 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
   const [notifiedIds, setNotifiedIds] = useState<number[]>([]);
 
   const { data, loading, error, reload } = useReportsData(range, locationId);
+  const refreshLane = useRefreshAnimation();
 
   const containerVariants = {
     hidden: {},
@@ -330,7 +332,8 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
   return (
     <StaggerView className="reports-print space-y-4">
       {/* Controls */}
-      <div className="slotix-no-print flex flex-wrap items-center gap-2 sm:gap-3">
+      <div className="slotix-no-print">
+      <div className="flex flex-wrap items-center gap-2 sm:gap-3">
         <div className="inline-flex rounded-xl border border-white/[0.07] bg-[#13151b] p-1">
           {RANGE_OPTIONS.map((option) => {
             const active = option.key === range;
@@ -393,8 +396,9 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
             size="sm"
             label="Refresh"
             actionIcon={Check}
+            loading={refreshLane.isRefreshing}
             loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
-            onAction={() => reload()}
+            onClick={() => void refreshLane.run(() => reload())}
             className="h-8 min-h-0 rounded-lg px-2.5 text-[11px] font-medium"
           />
           <MorphActionButton
@@ -416,6 +420,8 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
             Print / PDF
           </button>
         </div>
+      </div>
+      <RefreshParkingLane isRefreshing={refreshLane.isRefreshing} />
       </div>
 
       {error && (

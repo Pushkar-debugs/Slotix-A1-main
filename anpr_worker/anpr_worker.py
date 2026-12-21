@@ -702,6 +702,41 @@ def encode_jpeg(image: np.ndarray, quality: int = 80) -> Optional[str]:
     return base64.b64encode(buffer.tobytes()).decode("ascii")
 
 
+# Vehicle Logbook crop thumbnail: max width 320 px, JPEG quality 74 (~10-20 KB).
+CROP_THUMB_MAX_WIDTH = env_int("ANPR_CROP_MAX_WIDTH", 320)
+CROP_THUMB_QUALITY = env_int("ANPR_CROP_QUALITY", 74)
+
+
+def encode_crop_thumbnail(
+    image: np.ndarray, max_width: Optional[int] = None, quality: Optional[int] = None
+) -> Optional[str]:
+    """Return a small compressed JPEG of the plate crop for the Vehicle Logbook.
+
+    Falls back to a plain JPEG encode so a resize problem never blocks the scan.
+    """
+    width_limit = CROP_THUMB_MAX_WIDTH if max_width is None else max_width
+    jpeg_quality = CROP_THUMB_QUALITY if quality is None else quality
+    try:
+        height, width = image.shape[:2]
+        thumb = image
+        if width > width_limit > 0:
+            scale = float(width_limit) / float(width)
+            thumb = cv2.resize(
+                image,
+                (width_limit, max(1, int(round(height * scale)))),
+                interpolation=cv2.INTER_AREA,
+            )
+        encoded = encode_jpeg(thumb, jpeg_quality)
+        if encoded:
+            return encoded
+    except Exception:
+        pass
+    try:
+        return encode_jpeg(image, 74)
+    except Exception:
+        return None
+
+
 def crop_plate(
     frame: np.ndarray, box: Any, scale: float = 1.0, pad_ratio: float = None
 ) -> Optional[np.ndarray]:
@@ -1004,7 +1039,7 @@ class CameraWorker(threading.Thread):
             "detectedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "engine": "fast-alpr",
             "rawText": raw_text,
-            "cropImage": encode_jpeg(crop) if crop is not None else None,
+            "cropImage": encode_crop_thumbnail(crop) if crop is not None else None,
             "frameImage": encode_jpeg(frame, 70) if frame is not None else None,
         }
         for attempt in (1, 2):

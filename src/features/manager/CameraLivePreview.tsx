@@ -361,6 +361,7 @@ export function CameraLivePreview({
   const isRunning = phase === 'connecting' || phase === 'live';
   const hasPicture = Boolean(streamUrl) || Boolean(frameUrl) || Boolean(videoSrc);
   const demoActive = Boolean(demo?.active);
+  const viewerLive = phase === 'live' || demoActive;
   const badgeLabel = videoSrc
     ? 'LIVE · VIDEO'
     : streamUrl
@@ -476,12 +477,12 @@ export function CameraLivePreview({
           </div>
         )}
 
-        {/* Optical viewfinder reticles: 10px L-shaped corners. */}
-        <span className="obs-reticle obs-reticle--tl" aria-hidden="true" />
-        <span className="obs-reticle obs-reticle--tr" aria-hidden="true" />
-        <span className="obs-reticle obs-reticle--bl" aria-hidden="true" />
-        <span className="obs-reticle obs-reticle--br" aria-hidden="true" />
-        {(phase === 'live' || demoActive) && (
+        {/* Optical viewfinder reticles: 14px L-shaped corners, bright while live. */}
+        <span className={`obs-reticle obs-reticle--tl${viewerLive ? ' obs-reticle--active' : ''}`} aria-hidden="true" />
+        <span className={`obs-reticle obs-reticle--tr${viewerLive ? ' obs-reticle--active' : ''}`} aria-hidden="true" />
+        <span className={`obs-reticle obs-reticle--bl${viewerLive ? ' obs-reticle--active' : ''}`} aria-hidden="true" />
+        <span className={`obs-reticle obs-reticle--br${viewerLive ? ' obs-reticle--active' : ''}`} aria-hidden="true" />
+        {viewerLive && (
           <span className="obs-scanline" aria-hidden="true" />
         )}
 

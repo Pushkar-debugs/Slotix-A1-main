@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   BarChart3,
+  BookOpen,
   Building2,
   CalendarClock,
   Camera,
@@ -45,6 +46,7 @@ export type ShellNavId =
   | 'manager'
   | 'manager_cctv'
   | 'manager_time'
+  | 'manager_logbook'
   | 'manager_feedback'
   | 'manager_settings'
   // Platform Administration ("Admin Console" expandable group)
@@ -53,6 +55,7 @@ export type ShellNavId =
   | 'admin_managers'
   | 'admin_finance'
   | 'admin_reports'
+  | 'admin_logbook'
   | 'admin_settings'
   | 'admin_support'
   | 'admin_categories';
@@ -320,6 +323,14 @@ export function AppShell({
             section: 'Operations',
           },
           {
+            id: 'manager_logbook',
+            label: 'Vehicle Logbook',
+            shortLabel: 'Logbook',
+            title: 'Manager Ops · Vehicle Logbook',
+            icon: BookOpen,
+            section: 'Operations',
+          },
+          {
             id: 'manager_cctv',
             label: 'AI & CCTV Monitoring',
             shortLabel: 'CCTV',
@@ -367,6 +378,14 @@ export function AppShell({
             shortLabel: 'Admin',
             title: 'Admin Console · Main Dashboard',
             icon: LayoutDashboard,
+          },
+          {
+            id: 'admin_logbook',
+            label: 'Vehicle Logbook',
+            shortLabel: 'Logbook',
+            title: 'Admin Console · Vehicle Logbook',
+            icon: BookOpen,
+            section: 'Operations',
           },
           {
             id: 'admin_users',
@@ -489,34 +508,10 @@ export function AppShell({
   const labelTransition = reducedMotion
     ? { duration: 0 }
     : { duration: 0.14, ease: sidebarEase };
-  // One persistent indicator glides across all items, including group rows.
-  const navInnerRef = useRef<HTMLDivElement | null>(null);
-  const navItemRefs = useRef<Map<string, HTMLElement>>(new Map());
-  const [navIndicator, setNavIndicator] = useState<{ top: number; height: number } | null>(null);
-  const measureNavIndicator = useCallback(() => {
-    const inner = navInnerRef.current;
-    const activeEl = navItemRefs.current.get(activeNav);
-    if (!inner || !activeEl || !activeEl.isConnected) return;
-    if (activeEl.offsetWidth <= 0 || activeEl.offsetHeight <= 0) return;
-    const next = { top: activeEl.offsetTop, height: activeEl.offsetHeight };
-    setNavIndicator((prev) =>
-      prev && Math.abs(prev.top - next.top) < 0.5 && Math.abs(prev.height - next.height) < 0.5
-        ? prev
-        : next
-    );
-  }, [activeNav]);
-  useLayoutEffect(() => {
-    measureNavIndicator();
-  }, [measureNavIndicator, collapsed, openGroups, effectiveRole]);
-  useEffect(() => {
-    window.addEventListener('resize', measureNavIndicator);
-    return () => window.removeEventListener('resize', measureNavIndicator);
-  }, [measureNavIndicator]);
-
-  // Fast leading pill (~220ms) plus a softer trail that stretches and catches up.
+  // Snappy spring for the shared layoutId pill, plus a softer trail behind it.
   const activeSpring = reducedMotion
     ? { duration: 0 }
-    : { type: 'spring' as const, stiffness: 380, damping: 32, mass: 0.8 };
+    : { type: 'spring' as const, stiffness: 420, damping: 34, mass: 0.8 };
   const trailSpring = reducedMotion
     ? { duration: 0 }
     : { type: 'spring' as const, stiffness: 270, damping: 22, mass: 0.8 };
@@ -540,11 +535,6 @@ export function AppShell({
     return (
       <motion.button
         key={item.id}
-        ref={(element) => {
-          if (scope !== 'desktop') return;
-          if (element) navItemRefs.current.set(item.id, element);
-          else navItemRefs.current.delete(item.id);
-        }}
         type="button"
         whileTap={reducedMotion ? undefined : { scale: 0.985 }}
         aria-current={active ? 'page' : undefined}
@@ -562,26 +552,24 @@ export function AppShell({
             : 'text-[#94a3b8] hover:bg-[#1a1e28] hover:text-white'
         }`}
       >
-        {active && scope === 'mobile' && (
+        {active && (
           <>
             <motion.span
-              layout
-              layoutId={`sidebar-active-trail-${scope}`}
+              layoutId="sidebar-active-trail"
               transition={trailSpring}
               className="pointer-events-none absolute inset-0 rounded-lg bg-[#e07a5f]/20 blur-[5px]"
               aria-hidden="true"
             />
             <motion.span
-              layout
-              layoutId={`sidebar-active-bg-${scope}`}
+              layoutId="sidebar-active-pill"
               transition={activeSpring}
-              className="slotix-nav-active slotix-nav-pill pointer-events-none absolute inset-0 rounded-lg border"
+              className="slotix-nav-active slotix-nav-pill pointer-events-none absolute inset-0 z-[1] rounded-lg border"
               aria-hidden="true"
             />
             <motion.span
-              layoutId={`sidebar-active-bar-${scope}`}
+              layoutId="sidebar-active-bar"
               transition={activeSpring}
-              className="pointer-events-none absolute inset-y-[7px] left-0 w-[3px] rounded-r-full bg-[#e07a5f] shadow-[0_0_10px_rgba(224,122,95,0.7)]"
+              className="pointer-events-none absolute inset-y-[7px] left-0 z-[1] w-[3px] rounded-r-full bg-[#e07a5f] shadow-[0_0_10px_rgba(224,122,95,0.7)]"
               aria-hidden="true"
             />
           </>
@@ -635,14 +623,12 @@ export function AppShell({
   };
 
   const renderNavigation = (compact: boolean, scope: 'desktop' | 'mobile') => (
+    <LayoutGroup id={`slotix-sidebar-${scope}`}>
     <nav
       className="obs-scroll flex-1 overflow-y-auto overflow-x-hidden px-3 py-3"
       aria-label="Main navigation"
     >
-      <div
-        ref={scope === 'desktop' ? navInnerRef : undefined}
-        className="relative"
-      >
+      <div className="relative">
       {/* Role-owned destinations only: other roles render nothing here. */}
       {visiblePrimaryItems.length > 0 && (
         <>
@@ -702,41 +688,9 @@ export function AppShell({
         );
       })}
 
-      {/* Single persistent active indicator: glides between every sidebar row. */}
-      {scope === 'desktop' && navIndicator && (
-        <>
-          <motion.span
-            aria-hidden="true"
-            initial={false}
-            animate={{ y: navIndicator.top, height: navIndicator.height }}
-            transition={trailSpring}
-            style={{ position: 'absolute', left: 0, right: 0, top: 0 }}
-            className="pointer-events-none z-[1] rounded-lg bg-[#e07a5f]/20 blur-[5px]"
-          />
-          <motion.span
-            aria-hidden="true"
-            layoutId="sidebar-active-glide"
-            initial={false}
-            animate={{ y: navIndicator.top, height: navIndicator.height }}
-            transition={activeSpring}
-            style={{ position: 'absolute', left: 0, right: 0, top: 0 }}
-            className="slotix-nav-active slotix-nav-pill pointer-events-none z-[1] rounded-lg border"
-          />
-          <motion.span
-            aria-hidden="true"
-            initial={false}
-            animate={{
-              y: navIndicator.top + 7,
-              height: Math.max(0, navIndicator.height - 14),
-            }}
-            transition={activeSpring}
-            style={{ position: 'absolute', left: 0, width: 3, top: 0 }}
-            className="pointer-events-none z-[2] rounded-r-full bg-[#e07a5f] shadow-[0_0_10px_rgba(224,122,95,0.7)]"
-          />
-        </>
-      )}
       </div>
     </nav>
+    </LayoutGroup>
   );
 
   const roleLabel =
@@ -997,6 +951,7 @@ export function AppShell({
       </div>
 
       {/* Mobile Bottom Navigation Bar (<768px) */}
+      <LayoutGroup id="slotix-bottom-nav">
       <nav
         aria-label="Mobile quick navigation"
         className="md:hidden fixed inset-x-0 bottom-0 z-40 h-14 bg-[#13151b]/95 backdrop-blur-md border-t border-[#262932] px-1 flex items-center justify-around slotix-safe-bottom"
@@ -1056,6 +1011,7 @@ export function AppShell({
           )}
         </button>
       </nav>
+      </LayoutGroup>
 
       {/* Collapsed rail tooltip: fixed, so the scrolling nav cannot clip it. */}
       <AnimatePresence>

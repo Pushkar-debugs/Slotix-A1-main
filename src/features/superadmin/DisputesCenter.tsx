@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, LifeBuoy, RefreshCw, Send, X } from 'lucide-react';
 import { MorphActionButton } from '../../components/MorphActionButton';
+import { RefreshParkingLane, useRefreshAnimation } from '../../components/RefreshParkingLane';
 import { GlassSelect } from '../../components/GlassSelect';
 import { apiRequest } from '../../services/api';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
@@ -88,8 +89,11 @@ export function DisputesCenter({ locationFilter }: DisputesCenterProps) {
     setActive(null);
   };
 
+  const refreshLane = useRefreshAnimation();
+
   return (
     <StaggerView className="space-y-4">
+      <div>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-xl font-bold tracking-tight text-[#f8fafc]">Reports &amp; Disputes</h1>
@@ -103,9 +107,12 @@ export function DisputesCenter({ locationFilter }: DisputesCenterProps) {
           size="sm"
           label="Refresh"
           actionIcon={Check}
+          loading={refreshLane.isRefreshing}
           loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
-          onAction={() => load()}
+          onClick={() => void refreshLane.run(() => load())}
         />
+      </div>
+      <RefreshParkingLane isRefreshing={refreshLane.isRefreshing} />
       </div>
 
       {error && (

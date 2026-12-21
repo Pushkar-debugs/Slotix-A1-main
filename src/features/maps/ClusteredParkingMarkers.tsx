@@ -16,19 +16,25 @@ function getMarkerPalette(loc: ParkingLocation, isSelected: boolean) {
       border: 'border-white',
       countText: 'text-[#090a0d]',
       rateText: 'text-[#090a0d]',
-      accentBar: 'bg-[#090a0d]/30',
+      accentBar: 'bg-[#090a0d]/35',
       pointer: 'bg-[#e07a5f]',
-      ring: 'ring-4 ring-[#e07a5f]/35 shadow-[0_0_24px_rgba(242, 140, 107,0.45)]',
+      ring: 'ring-4 ring-[#e07a5f]/40 ring-offset-2 ring-offset-[#090a0d] shadow-[0_0_24px_rgba(242,140,107,0.48)]',
     };
   }
-  switch (loc.availabilityState) {
+  const resolvedState =
+    loc.availabilityState === 'unavailable'
+      ? 'unavailable'
+      : loc.availableSlots <= 0
+        ? 'full'
+        : loc.availabilityState;
+  switch (resolvedState) {
     case 'available':
       return {
         bg: 'bg-[#13151b]/96',
         border: 'border-[#f28c6b]/90',
         countText: 'text-[#f28c6b]',
         rateText: 'text-[#f8fafc]',
-        accentBar: 'bg-[#f28c6b]',
+        accentBar: 'bg-emerald-400',
         pointer: 'bg-[#f28c6b]',
         ring: 'shadow-[0_6px_18px_rgba(0,0,0,0.55)]',
       };
@@ -45,12 +51,12 @@ function getMarkerPalette(loc: ParkingLocation, isSelected: boolean) {
     case 'full':
       return {
         bg: 'bg-[#1c1116]/96',
-        border: 'border-rose-500/90',
+        border: 'border-rose-500/75',
         countText: 'text-rose-300',
-        rateText: 'text-[#cbd5e1]',
-        accentBar: 'bg-rose-500',
-        pointer: 'bg-rose-500',
-        ring: 'shadow-[0_6px_18px_rgba(0,0,0,0.55)]',
+        rateText: 'text-[#94a3b8]',
+        accentBar: 'bg-rose-500/80',
+        pointer: 'bg-rose-500/80',
+        ring: 'shadow-[0_4px_12px_rgba(0,0,0,0.45)]',
       };
     default:
       return {
@@ -132,14 +138,15 @@ export function ClusteredParkingMarkers({
     <>
       {locations.map((loc) => {
         const isSelected = loc.id === selectedLocationId;
+        const isUnavailable = loc.availabilityState === 'unavailable';
+        const hasLiveAvailability = !isUnavailable && loc.availableSlots > 0;
         const palette = getMarkerPalette(loc, isSelected);
         const rateLabel = `₹${(loc.hourlyRateCents / 100).toFixed(2)}`;
-        const statusShort =
-          loc.availabilityState === 'unavailable'
-            ? 'MAINT'
-            : loc.availabilityState === 'full'
-              ? 'FULL'
-              : `${loc.availableSlots} free`;
+        const statusShort = isUnavailable
+          ? 'MAINT'
+          : loc.availableSlots <= 0 || loc.availabilityState === 'full'
+            ? 'FULL'
+            : `${loc.availableSlots} free`;
 
         return (
           <AdvancedMarker
@@ -151,10 +158,26 @@ export function ClusteredParkingMarkers({
             onClick={() => onSelectLocation(loc)}
           >
             <div
-              className={`flex flex-col items-center cursor-pointer transition-transform duration-150 ${
-                isSelected ? 'scale-110' : 'hover:scale-105'
+              className={`relative flex flex-col items-center cursor-pointer transition-transform duration-150 ${
+                isSelected ? 'scale-[1.12]' : 'hover:scale-105'
               }`}
             >
+              {hasLiveAvailability && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 -z-10 flex items-center justify-center"
+                >
+                  <span
+                    className={`slotix-map-pin-ripple ${
+                      isSelected
+                        ? 'is-selected'
+                        : loc.availabilityState === 'available'
+                          ? 'is-available'
+                          : ''
+                    }`}
+                  />
+                </span>
+              )}
               <div
                 className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 ${palette.bg} ${palette.border} ${palette.ring}`}
               >

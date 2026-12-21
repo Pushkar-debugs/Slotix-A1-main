@@ -32,6 +32,7 @@ import { DEMO_SA_LOCATIONS, DEMO_SA_OVERVIEW } from '../../lib/demoData';
 import superAdminGlobe from '../../assets/super-admin-globe.jpg';
 import { StaggerView } from '../../components/StaggerView';
 import { MorphActionButton } from '../../components/MorphActionButton';
+import { RefreshParkingLane, useRefreshAnimation } from '../../components/RefreshParkingLane';
 import {
   AnimatedNumber,
   EqualizerBars,
@@ -87,8 +88,11 @@ export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashbo
   const alerts = overview?.alerts ?? [];
   const filtered = Boolean(locationFilter);
 
+  const refreshLane = useRefreshAnimation();
+
   return (
     <StaggerView className="space-y-4">
+      <div>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-xl font-bold tracking-tight text-[#f8fafc]">Platform Dashboard</h1>
@@ -102,9 +106,12 @@ export function PlatformDashboard({ locationFilter, onNavigate }: PlatformDashbo
           size="sm"
           label="Refresh"
           actionIcon={Check}
+          loading={refreshLane.isRefreshing}
           loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
-          onAction={() => load()}
+          onClick={() => void refreshLane.run(() => load())}
         />
+      </div>
+      <RefreshParkingLane isRefreshing={refreshLane.isRefreshing} />
       </div>
 
       {error && (

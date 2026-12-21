@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useReducedMotion } from 'motion/react';
 
 interface HoldToDeleteProps {
   /** Runs only after the pointer is held for the full duration. */
@@ -21,7 +22,8 @@ type HoldStatus = 'idle' | 'holding' | 'done';
 
 /**
  * Destructive button that needs a steady hold instead of one click.
- * Shows a copper progress sweep from 0% to 100%; releasing early resets it.
+ * A crimson liquid fill sweeps left to right while holding; releasing early
+ * springs it back. Works with mouse, trackpad, touch and keyboard hold.
  */
 export function HoldToDelete({
   onConfirm,
@@ -37,11 +39,13 @@ export function HoldToDelete({
   'aria-label': ariaLabel,
   children,
 }: HoldToDeleteProps) {
+  const reducedMotion = useReducedMotion();
   const [status, setStatus] = useState<HoldStatus>('idle');
   const [progress, setProgress] = useState(0);
   const holdingRef = useRef(false);
   const rafRef = useRef<number | null>(null);
   const startRef = useRef(0);
+  const fillRef = useRef<HTMLSpanElement | null>(null);
   const onConfirmRef = useRef(onConfirm);
   onConfirmRef.current = onConfirm;
 
@@ -56,17 +60,53 @@ export function HoldToDelete({
     return () => stopLoop();
   }, [stopLoop]);
 
+  // Fill bar is driven straight through the DOM so holding never re-renders per frame.
+  const setFill = useCallback(
+    (ratio: number, mode: 'hold' | 'reset' | 'idle') => {
+      const fill = fillRef.current;
+      if (!fill) return;
+      if (mode === 'hold') {
+        fill.style.transition = 'none';
+        fill.style.transform = reducedMotion ? 'scaleX(1)' : `scaleX(${ratio})`;
+        return;
+      }
+      if (mode === 'reset') {
+        fill.style.transition = reducedMotion
+          ? 'none'
+          : 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)';
+        fill.style.transform = 'scaleX(0)';
+        return;
+      }
+      fill.style.transition = 'none';
+      fill.style.transform = 'scaleX(0)';
+    },
+    [reducedMotion]
+  );
+
+  useEffect(() => {
+    if (status !== 'idle') return;
+    const fill = fillRef.current;
+    if (fill && fill.style.transform !== 'scaleX(0)') setFill(0, 'reset');
+  }, [status, setFill]);
+
   const beginHold = useCallback(() => {
     if (disabled || busy || holdingRef.current || status === 'done') return;
     holdingRef.current = true;
     startRef.current = performance.now();
     setStatus('holding');
     setProgress(0);
+    setFill(0, 'hold');
 
+    let lastPct = -1;
     const step = (now: number) => {
       if (!holdingRef.current) return;
-      const ratio = Math.min(1, (now - startRef.current) / holdMs);
-      setProgress(Math.round(ratio * 100));
+      const ratio = Math.max(0, Math.min(1, (now - startRef.current) / holdMs));
+      setFill(ratio, 'hold');
+      const pct = Math.round(ratio * 100);
+      if (pct !== lastPct) {
+        lastPct = pct;
+        setProgress(pct);
+      }
       if (ratio >= 1) {
         holdingRef.current = false;
         rafRef.current = null;
@@ -78,15 +118,16 @@ export function HoldToDelete({
       rafRef.current = window.requestAnimationFrame(step);
     };
     rafRef.current = window.requestAnimationFrame(step);
-  }, [busy, disabled, holdMs, status]);
+  }, [busy, disabled, holdMs, setFill, status]);
 
   const cancelHold = useCallback(() => {
     if (!holdingRef.current) return;
     holdingRef.current = false;
     stopLoop();
+    setFill(0, 'reset');
     setStatus('idle');
     setProgress(0);
-  }, [stopLoop]);
+  }, [setFill, stopLoop]);
 
   // After a finished hold, return to idle if the row stays on screen (for example on error).
   useEffect(() => {
@@ -101,6 +142,12 @@ export function HoldToDelete({
 
   const handlePointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
+    // Capture so a small pointer drift or resize never cancels the hold early.
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Pointer capture can fail on some touch browsers; hold still works.
+    }
     beginHold();
   };
 
@@ -137,8 +184,8 @@ export function HoldToDelete({
       aria-busy={busy || status === 'done'}
       onPointerDown={handlePointerDown}
       onPointerUp={cancelHold}
-      onPointerLeave={cancelHold}
       onPointerCancel={cancelHold}
+      onLostPointerCapture={cancelHold}
       onContextMenu={(event) => event.preventDefault()}
       onKeyDown={handleKeyDown}
       onKeyUp={handleKeyUp}
@@ -146,26 +193,30 @@ export function HoldToDelete({
       style={{
         touchAction: 'none',
         color: isActive || status === 'done' ? '#fff7f2' : undefined,
+        borderColor: isActive ? 'rgba(248, 113, 113, 0.75)' : undefined,
       }}
-      className={`slotix-hold-delete relative select-none overflow-hidden transition-[transform,box-shadow,border-color] duration-200 ${
+      className={`slotix-hold-delete relative select-none overflow-hidden transition-[transform,box-shadow,border-color] duration-150 ${
         isActive
-          ? 'scale-[0.97] border-[#f28c6b]/70 shadow-[0_0_0_1px_rgba(224,122,95,0.45),0_0_24px_-6px_rgba(224,122,95,0.85)]'
-          : 'active:scale-[0.99]'
+          ? `${reducedMotion ? '' : 'scale-[0.97] '}shadow-[0_0_0_1px_rgba(239,68,68,0.35),0_0_22px_-8px_rgba(239,68,68,0.75)]`
+          : reducedMotion
+            ? ''
+            : 'active:scale-[0.99]'
       } ${className}`}
     >
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 origin-left rounded-[inherit] bg-[linear-gradient(90deg,rgba(224,122,95,0.35),rgba(224,122,95,0.78)_70%,rgba(242,140,107,0.92))]"
+        ref={fillRef}
+        className="slotix-hold-delete__fill pointer-events-none absolute inset-0 z-0 origin-left rounded-[inherit]"
         style={{
-          transform: `scaleX(${progress / 100})`,
-          transition: isActive ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
-          boxShadow: isActive ? '0 0 20px rgba(224, 122, 95, 0.65)' : undefined,
+          transform: 'scaleX(0)',
+          transformOrigin: 'left center',
+          willChange: 'transform',
         }}
       />
-      {isActive && (
+      {isActive && !reducedMotion && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 animate-pulse rounded-[inherit] ring-1 ring-[#f28c6b]/60"
+          className="pointer-events-none absolute inset-0 z-[1] rounded-[inherit] ring-1 ring-rose-400/50"
         />
       )}
       <span className="relative z-10 inline-flex items-center gap-1 whitespace-nowrap">

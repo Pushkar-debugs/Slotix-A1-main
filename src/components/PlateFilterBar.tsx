@@ -1,5 +1,5 @@
 import React from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { CalendarClock, Search, X } from 'lucide-react';
 import type { PlateQueryState, PlateRangeKey } from '../lib/plateDetections';
 import { VoiceSearchButton } from './SearchMotion';
@@ -37,6 +37,7 @@ export function PlateFilterBar({
   const [focused, setFocused] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const reducedMotion = useReducedMotion();
+  const pillGroupId = React.useId();
 
   const setRange = (range: PlateRangeKey) => {
     // A quick chip clears explicit From/To so the range stays predictable.
@@ -108,26 +109,40 @@ export function PlateFilterBar({
             }}
           />
         </motion.div>
-        <div className="flex flex-wrap items-center gap-1">
-          {RANGE_CHIPS.map((chip) => {
-            const active = value.range === chip.key && !value.from && !value.to;
-            return (
-              <button
-                key={chip.key}
-                type="button"
-                onClick={() => setRange(chip.key)}
-                aria-pressed={active}
-                className={`h-8 rounded-lg border px-2.5 text-[10.5px] font-semibold slotix-transition cursor-pointer ${
-                  active
-                    ? 'border-[#e07a5f]/60 bg-[#e07a5f]/15 text-[#f28c6b]'
-                    : 'border-[#2e323c] bg-[#090a0d] text-[#94a3b8] hover:border-[#e07a5f]/40 hover:text-[#f8fafc]'
-                }`}
-              >
-                {chip.label}
-              </button>
-            );
-          })}
-        </div>
+        <LayoutGroup id={`plate-range-pills-${pillGroupId}`}>
+          <div className="flex flex-wrap items-center gap-1">
+            {RANGE_CHIPS.map((chip) => {
+              const active = value.range === chip.key && !value.from && !value.to;
+              return (
+                <button
+                  key={chip.key}
+                  type="button"
+                  onClick={() => setRange(chip.key)}
+                  aria-pressed={active}
+                  className={`relative h-8 rounded-lg border px-2.5 text-[10.5px] font-semibold slotix-transition cursor-pointer ${
+                    active
+                      ? 'border-[#e07a5f]/60 text-[#f28c6b]'
+                      : 'border-[#2e323c] bg-[#090a0d] text-[#94a3b8] hover:border-[#e07a5f]/40 hover:text-[#f8fafc]'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="cctv-time-filter-pill"
+                      transition={
+                        reducedMotion
+                          ? { duration: 0 }
+                          : { duration: 0.22, ease: [0.22, 1, 0.36, 1] as const }
+                      }
+                      className="pointer-events-none absolute inset-0 rounded-[7px] bg-[#e07a5f]/15"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="relative z-10">{chip.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </LayoutGroup>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">

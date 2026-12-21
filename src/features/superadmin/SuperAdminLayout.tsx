@@ -11,6 +11,7 @@ import {
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   BarChart3,
+  BookOpen,
   Building2,
   ChevronDown,
   ChevronLeft,
@@ -37,6 +38,7 @@ import { SlotixLogo } from '../../components/ui/SlotixUI';
 import { DisputesCenter } from './DisputesCenter';
 import { PlatformFinancials } from './PlatformFinancials';
 import { VehicleEntryExitLogsPanel } from '../../components/VehicleEntryExitLogsPanel';
+import { VehicleLogbookPanel } from '../logbook/VehicleLogbookPanel';
 import { SoundToggle } from '../../components/SoundToggle';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { StaggerView, TAB_CONTAINER_TRANSITION } from '../../components/StaggerView';
@@ -49,6 +51,7 @@ export type SuperAdminSection =
   | 'disputes'
   | 'finance'
   | 'logs'
+  | 'logbook'
   | 'settings';
 
 interface NavEntry {
@@ -77,6 +80,7 @@ const NAV_GROUPS: { label: string; items: NavEntry[] }[] = [
       { id: 'disputes', label: 'Reports & Disputes', icon: LifeBuoy },
       { id: 'finance', label: 'Platform Financials', icon: BarChart3 },
       { id: 'logs', label: 'Vehicle Logs', icon: FileSpreadsheet },
+      { id: 'logbook', label: 'Vehicle Logbook', icon: BookOpen },
     ],
   },
   {
@@ -92,6 +96,7 @@ const SECTION_LABEL: Record<SuperAdminSection, string> = {
   disputes: 'Reports & Disputes',
   finance: 'Platform Financials',
   logs: 'Vehicle Logs',
+  logbook: 'Vehicle Logbook',
   settings: 'Settings & Profile',
 };
 
@@ -204,13 +209,34 @@ export function SuperAdminLayout({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const go = (next: SuperAdminSection) => {
+  const go = useCallback((next: SuperAdminSection) => {
     startTransition(() => setSection(next));
     const slug = SECTION_LABEL[next].toLowerCase().replace(/[^a-z]+/g, '-');
     if (typeof window !== 'undefined') {
       window.history.replaceState(null, '', `#super-admin/${slug}`);
     }
-  };
+  }, []);
+
+  // Broadcast active Super Admin facility scope to global live plate toasts
+  // and handle click-to-open navigation back into Vehicle Logbook.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(
+      new CustomEvent('slotix:superadmin-location', {
+        detail: {
+          locationId: locationFilter,
+          locations: locations.map((loc) => ({ id: loc.id, name: loc.name, code: loc.code })),
+        },
+      })
+    );
+  }, [locationFilter, locations]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onOpenLogbook = () => go('logbook');
+    window.addEventListener('slotix:open-logbook', onOpenLogbook);
+    return () => window.removeEventListener('slotix:open-logbook', onOpenLogbook);
+  }, [go]);
 
   const visibleGroups = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -235,6 +261,13 @@ export function SuperAdminLayout({
         return <PlatformFinancials locationFilter={locationFilter} />;
       case 'logs':
         return <VehicleEntryExitLogsPanel locationId={locationFilter} />;
+      case 'logbook':
+        return (
+          <VehicleLogbookPanel
+            locations={locations.map((loc) => ({ id: loc.id, name: loc.name, code: loc.code }))}
+            showOwnerColumn
+          />
+        );
       default:
         return <PlatformDashboard locationFilter={locationFilter} onNavigate={go} />;
     }

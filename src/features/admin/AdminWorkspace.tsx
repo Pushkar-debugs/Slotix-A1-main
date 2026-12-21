@@ -11,8 +11,10 @@ import {
 } from 'recharts';
 import {
   BarChart3,
+  BookOpen,
   Building2,
   Check,
+  Clock,
   CreditCard,
   Eye,
   EyeOff,
@@ -23,6 +25,7 @@ import {
   QrCode,
   RefreshCw,
   Save,
+  Search,
   Send,
   ShieldCheck,
   Sliders,
@@ -31,14 +34,27 @@ import {
   UserCheck,
   UserCog,
   UserPlus,
+  UserX,
   Users,
+  Wallet,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
 import { useToast } from '../../components/Toast';
 import { useAuth } from '../../context/AuthContext';
 import { useLiveLocationMetrics } from '../../hooks/useLiveLocationMetrics';
-import { DashboardSkeleton } from '../../components/ui/SlotixUI';
+import {
+  ChartTooltip,
+  DashboardSkeleton,
+  MetricCard,
+  MiniStat,
+  PanelCard,
+  RadialGauge,
+  StatusPill,
+  chartAxisProps,
+} from '../../components/ui/SlotixUI';
+import { RollingNumber } from '../../components/RollingNumber';
 import { HoldToDelete } from '../../components/HoldToDelete';
+import { RefreshParkingLane, useRefreshAnimation } from '../../components/RefreshParkingLane';
 import { GlassSelect } from '../../components/GlassSelect';
 import {
   PaymentRecord,
@@ -53,6 +69,8 @@ import { ReportsAnalyticsView } from '../reports/ReportsAnalyticsView';
 import { AvatarEditor } from '../../components/ProfileAvatar';
 import { UpiSettingsForm } from '../../components/UpiSettingsForm';
 import { VehicleEntryExitLogsPanel } from '../../components/VehicleEntryExitLogsPanel';
+import { VehicleLogbookPanel } from '../logbook/VehicleLogbookPanel';
+import { CropStorageSettingsCard } from '../logbook/CropStorageSettingsCard';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { StaggerCard, StaggerView, TAB_CONTAINER_TRANSITION } from '../../components/StaggerView';
 import { MorphActionButton } from '../../components/MorphActionButton';
@@ -108,6 +126,7 @@ export type AdminSection =
   | 'managers'
   | 'finance'
   | 'reports'
+  | 'logbook'
   | 'settings'
   | 'support'
   | 'categories';
@@ -228,6 +247,8 @@ export function AdminWorkspace({
     totalTransactions: 0,
   });
   const [financeFilter, setFinanceFilter] = useState<'all' | 'cash' | 'online' | 'pending'>('all');
+  const [userSearch, setUserSearch] = useState('');
+  const [userStatusFilter, setUserStatusFilter] = useState<'all' | 'active' | 'suspended'>('all');
   const [userPage, setUserPage] = useState(1);
   const [realTransactions, setTransactions] = useState<PaymentRecord[]>([]);
   const [realSupportReports, setSupportReports] = useState<SupportReport[]>([]);
@@ -284,7 +305,7 @@ export function AdminWorkspace({
 
   // Own profile & password
   const [profileForm, setProfileForm] = useState({ fullName: '', phone: '' });
-  const [settingsTab, setSettingsTab] = useState<'profile' | 'password' | 'feedback' | 'upi'>('profile');
+  const [settingsTab, setSettingsTab] = useState<'profile' | 'password' | 'feedback' | 'upi' | 'logbook'>('profile');
   const [passwordForm, setPasswordForm] = useState({
     currentPassword: '',
     newPassword: '',
@@ -347,6 +368,16 @@ export function AdminWorkspace({
 
   useEffect(() => {
     void loadAll();
+  }, [loadAll]);
+
+  // Refresh pending payments and verified revenue as soon as a facility
+  // confirms a Pay Later payment or settles an overstay due.
+  useEffect(() => {
+    const onPaymentsChanged = () => {
+      void loadAll();
+    };
+    window.addEventListener('slotix:payments-changed', onPaymentsChanged);
+    return () => window.removeEventListener('slotix:payments-changed', onPaymentsChanged);
   }, [loadAll]);
 
   useEffect(() => {
@@ -531,30 +562,115 @@ export function AdminWorkspace({
     }
   };
 
-  const sectionMeta: Record<AdminSection, { label: string; icon: React.ComponentType<{ className?: string }> }> = {
-    dashboard: { label: 'Main Dashboard', icon: LayoutDashboard },
-    users: { label: 'User Management', icon: Users },
-    managers: { label: 'Parking Managers', icon: UserCog },
-    finance: { label: 'Financial Management', icon: CreditCard },
-    reports: { label: 'Reports & Analytics', icon: BarChart3 },
-    settings: { label: 'Settings & Profile', icon: Sliders },
-    support: { label: 'Customer Reports', icon: HelpCircle },
-    categories: { label: 'Parking Configuration', icon: Tag },
+  const refreshLane = useRefreshAnimation();
+
+  const sectionMeta: Record<
+    AdminSection,
+    { label: string; subtitle: string; icon: React.ComponentType<{ className?: string }> }
+  > = {
+    dashboard: {
+      label: 'Main Dashboard',
+      subtitle: 'Real-time facility utilization, staff oversight, revenue, and live ANPR telemetry',
+      icon: LayoutDashboard,
+    },
+    users: {
+      label: 'User Management',
+      subtitle: 'Customer accounts, access controls, and active platform participation',
+      icon: Users,
+    },
+    managers: {
+      label: 'Parking Managers',
+      subtitle: 'Create manager credentials and scope access across your assigned facilities',
+      icon: UserCog,
+    },
+    finance: {
+      label: 'Financial Management',
+      subtitle: 'Payment mode breakdown, verified settlements, and transaction ledger',
+      icon: CreditCard,
+    },
+    reports: {
+      label: 'Reports & Analytics',
+      subtitle: 'Vehicle entry–exit logs, traffic volume, and facility revenue analytics',
+      icon: BarChart3,
+    },
+    logbook: {
+      label: 'Vehicle Logbook',
+      subtitle: 'Paired entry–exit register, plate crops, and stay durations across your facilities',
+      icon: BookOpen,
+    },
+    settings: {
+      label: 'Settings & Profile',
+      subtitle: 'Slotix Ecosystem staff accounts, payments, locations, and crop storage policies',
+      icon: Sliders,
+    },
+    support: {
+      label: 'Customer Reports',
+      subtitle: 'Track and resolve customer disputes, gate incidents, and billing reports',
+      icon: HelpCircle,
+    },
+    categories: {
+      label: 'Parking Configuration',
+      subtitle: 'Configure zones, bays, operating hours, tariffs, and ANPR cameras',
+      icon: Tag,
+    },
   };
   const ActiveSectionIcon = sectionMeta[section].icon;
 
+  const activeUsersCount = users.filter((u) => u.status === 'active').length;
+  const suspendedUsersCount = users.filter((u) => u.status !== 'active').length;
+  const normalizedUserQuery = userSearch.trim().toLowerCase();
+  const filteredUsers = users.filter((u) => {
+    if (userStatusFilter === 'active' && u.status !== 'active') return false;
+    if (userStatusFilter === 'suspended' && u.status === 'active') return false;
+    if (
+      normalizedUserQuery &&
+      !u.fullName.toLowerCase().includes(normalizedUserQuery) &&
+      !u.email.toLowerCase().includes(normalizedUserQuery)
+    ) {
+      return false;
+    }
+    return true;
+  });
+
   const USERS_PER_PAGE = 10;
-  const totalUserPages = Math.max(1, Math.ceil(users.length / USERS_PER_PAGE));
+  const totalUserPages = Math.max(1, Math.ceil(filteredUsers.length / USERS_PER_PAGE));
   const safeUserPage = Math.min(userPage, totalUserPages);
-  const pagedUsers = users.slice((safeUserPage - 1) * USERS_PER_PAGE, safeUserPage * USERS_PER_PAGE);
+  const pagedUsers = filteredUsers.slice((safeUserPage - 1) * USERS_PER_PAGE, safeUserPage * USERS_PER_PAGE);
+
   const filteredTransactions = transactions.filter(
     (t) => financeFilter === 'all' || t.paymentMode === financeFilter
   );
+  const totalFinanceVolumeCents =
+    financeSummary.verifiedGrossCents + financeSummary.pendingCents;
+  const netVerifiedCents = Math.max(
+    0,
+    financeSummary.verifiedGrossCents - financeSummary.refundedCents
+  );
+  const financeChartData = [
+    {
+      name: 'Cash',
+      Amount: Math.round((financeSummary.cashCents ?? 0) / 100),
+    },
+    {
+      name: 'Online',
+      Amount: Math.round((financeSummary.onlineCents ?? 0) / 100),
+    },
+    {
+      name: 'Pending',
+      Amount: Math.round((financeSummary.pendingCents ?? 0) / 100),
+    },
+    {
+      name: 'Refunded',
+      Amount: Math.round((financeSummary.refundedCents ?? 0) / 100),
+    },
+  ];
+  const activeFacilitiesCount = locations.filter((loc) => loc.status === 'active').length;
 
   return (
     <div className="flex-1 flex flex-col min-h-[calc(100vh-57px)] bg-transparent">
       {/* Main Content (Spacious full-width workspace — navigation consolidated in primary AppShell sidebar) */}
       <main className="flex-1 w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        <div>
         <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2.5">
@@ -564,7 +680,7 @@ export function AdminWorkspace({
               </h1>
             </div>
             <p className="text-xs text-[#94a3b8] mt-1">
-              Slotix Ecosystem staff accounts, payments, locations, and platform policies
+              {sectionMeta[section].subtitle}
             </p>
           </div>
           {/* Configuration panels own their own data load, so only one refresh control is shown. */}
@@ -576,10 +692,13 @@ export function AdminWorkspace({
               label="Refresh"
               actionIcon={Check}
               loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
-              onAction={() => loadAll()}
+              loading={refreshLane.isRefreshing}
+              onClick={() => void refreshLane.run(() => loadAll())}
               className="rounded-xl px-3 py-2"
             />
           )}
+        </div>
+        <RefreshParkingLane isRefreshing={refreshLane.isRefreshing && section !== 'categories'} />
         </div>
 
         <AnimatePresence mode="wait">
@@ -613,68 +732,153 @@ export function AdminWorkspace({
 
         {/* 2. USER MANAGEMENT */}
         {section === 'users' && (
-          <div className="rounded-xl bg-[#13151b] border border-[#262932] overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-[#262932] text-[#94a3b8]">
-                <tr>
-                  <th className="py-3 px-4 font-medium">User</th>
-                  <th className="py-3 px-4 font-medium">Email</th>
-                  <th className="py-3 px-4 font-medium">Account Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#262932]/70">
-                {users.length === 0 ? (
-                  <tr>
-                    <td colSpan={3} className="py-8 text-center text-[#94a3b8]">
-                      No registered user accounts found.
-                    </td>
-                  </tr>
-                ) : (
-                  pagedUsers.map((u) => (
-                  <tr key={u.id} className="hover:bg-[#262932]/25">
-                    <td className="py-3 px-4 font-medium text-white">{u.fullName}</td>
-                    <td className="py-3 px-4 text-[#cbd5e1] font-mono">{u.email}</td>
-                    <td className="py-3 px-4">
-                      <GlassSelect
-                        aria-label={`Status for ${u.fullName}`}
-                        disabled={busyKey === `user-${u.id}`}
-                        value={u.status}
-                        onChange={(e) => void handleUpdateUser(u.id, { status: e.target.value })}
-                        className="min-w-[130px] text-xs"
-                      >
-                        <option value="active">Active</option>
-                        <option value="suspended">Suspended</option>
-                      </GlassSelect>
-                    </td>
-                  </tr>
-                ))
-                )}
-              </tbody>
-            </table>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#262932] px-4 py-3 text-xs text-[#94a3b8]">
-              <span className="font-mono tabular-nums">
-                Page {safeUserPage} of {totalUserPages} · {users.length} users · Top {USERS_PER_PAGE} per page
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={safeUserPage <= 1}
-                  onClick={() => setUserPage((prev) => Math.max(1, prev - 1))}
-                  className="rounded-lg border border-[#2e323c] bg-[#13151b] px-3 py-1.5 font-medium text-[#f8fafc] disabled:opacity-40 disabled:cursor-not-allowed hover:border-[#e07a5f]/50 cursor-pointer"
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  disabled={safeUserPage >= totalUserPages}
-                  onClick={() => setUserPage((prev) => Math.min(totalUserPages, prev + 1))}
-                  className="rounded-lg border border-[#2e323c] bg-[#13151b] px-3 py-1.5 font-medium text-[#f8fafc] disabled:opacity-40 disabled:cursor-not-allowed hover:border-[#e07a5f]/50 cursor-pointer"
-                >
-                  Next
-                </button>
-              </div>
+          <StaggerView className="space-y-5">
+            <div className="slotix-stagger grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <MetricCard
+                label="Total Accounts"
+                icon={Users}
+                accent="turquoise"
+                value={<RollingNumber value={users.length} />}
+                sublabel={`${activeUsersCount} active · ${suspendedUsersCount} suspended`}
+                progress={users.length > 0 ? 100 : 0}
+              />
+              <MetricCard
+                label="Active Users"
+                icon={UserCheck}
+                accent="emerald"
+                value={<RollingNumber value={activeUsersCount} />}
+                sublabel={`${users.length > 0 ? Math.round((activeUsersCount / users.length) * 100) : 0}% in good standing`}
+                progress={users.length > 0 ? Math.round((activeUsersCount / users.length) * 100) : 0}
+              />
+              <MetricCard
+                label="Suspended"
+                icon={UserX}
+                accent={suspendedUsersCount > 0 ? 'amber' : 'cyan'}
+                value={<RollingNumber value={suspendedUsersCount} />}
+                sublabel={suspendedUsersCount > 0 ? 'Access temporarily disabled' : 'Zero suspended accounts'}
+                progress={users.length > 0 ? Math.round((suspendedUsersCount / users.length) * 100) : 0}
+              />
+              <MetricCard
+                label="Assigned Staff"
+                icon={UserCog}
+                accent="cyan"
+                value={<RollingNumber value={assignments.length} />}
+                sublabel={`Across ${locations.length} facilit${locations.length === 1 ? 'y' : 'ies'}`}
+                progress={
+                  locations.length > 0
+                    ? Math.min(100, Math.round((assignments.length / locations.length) * 100))
+                    : 0
+                }
+              />
             </div>
-          </div>
+
+            <div className="slotix-panel slotix-no-lift flex flex-wrap items-center gap-2.5 rounded-xl border border-white/[0.08] p-3">
+              <div className="relative min-w-[210px] flex-1">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748b]"
+                  aria-hidden="true"
+                />
+                <input
+                  value={userSearch}
+                  onChange={(event) => {
+                    setUserSearch(event.target.value);
+                    setUserPage(1);
+                  }}
+                  placeholder="Search user name or email"
+                  aria-label="Search users"
+                  className="h-9 w-full rounded-lg border border-white/[0.08] bg-[#0f1117] pl-9 pr-3 text-xs text-[#f8fafc] placeholder:text-[#64748b] outline-none transition-colors focus:border-[#e07a5f] focus:ring-2 focus:ring-[#e07a5f]/20"
+                />
+              </div>
+              <GlassSelect
+                aria-label="Filter user status"
+                value={userStatusFilter}
+                onChange={(event) => {
+                  setUserStatusFilter(event.target.value as 'all' | 'active' | 'suspended');
+                  setUserPage(1);
+                }}
+                className="h-9 min-w-[140px] text-xs"
+              >
+                <option value="all">All Statuses</option>
+                <option value="active">Active Only</option>
+                <option value="suspended">Suspended Only</option>
+              </GlassSelect>
+            </div>
+
+            <PanelCard
+              className="slotix-no-lift"
+              title="Registered Accounts"
+              subtitle="Update user access state across your facilities"
+              icon={Users}
+              action={
+                <StatusPill tone={suspendedUsersCount > 0 ? 'amber' : 'emerald'}>
+                  {filteredUsers.length} matching
+                </StatusPill>
+              }
+            >
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-[#262932] text-[#94a3b8]">
+                    <tr>
+                      <th className="py-3 px-4 font-medium">User</th>
+                      <th className="py-3 px-4 font-medium">Email</th>
+                      <th className="py-3 px-4 font-medium">Account Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#262932]/70">
+                    {filteredUsers.length === 0 ? (
+                      <tr>
+                        <td colSpan={3} className="py-8 text-center text-[#94a3b8]">
+                          No registered user accounts match these filters.
+                        </td>
+                      </tr>
+                    ) : (
+                      pagedUsers.map((u) => (
+                        <tr key={u.id} className="transition-colors hover:bg-[#e07a5f]/[0.05]">
+                          <td className="py-3 px-4 font-medium text-white">{u.fullName}</td>
+                          <td className="py-3 px-4 text-[#cbd5e1] font-mono">{u.email}</td>
+                          <td className="py-3 px-4">
+                            <GlassSelect
+                              aria-label={`Status for ${u.fullName}`}
+                              disabled={busyKey === `user-${u.id}`}
+                              value={u.status}
+                              onChange={(e) => void handleUpdateUser(u.id, { status: e.target.value })}
+                              className="min-w-[130px] text-xs"
+                            >
+                              <option value="active">Active</option>
+                              <option value="suspended">Suspended</option>
+                            </GlassSelect>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#262932] pt-3 text-xs text-[#94a3b8]">
+                <span className="font-mono tabular-nums">
+                  Page {safeUserPage} of {totalUserPages} · {filteredUsers.length} users · Top {USERS_PER_PAGE} per page
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={safeUserPage <= 1}
+                    onClick={() => setUserPage((prev) => Math.max(1, prev - 1))}
+                    className="rounded-lg border border-[#2e323c] bg-[#13151b] px-3 py-1.5 font-medium text-[#f8fafc] disabled:opacity-40 disabled:cursor-not-allowed hover:border-[#e07a5f]/50 cursor-pointer"
+                  >
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safeUserPage >= totalUserPages}
+                    onClick={() => setUserPage((prev) => Math.min(totalUserPages, prev + 1))}
+                    className="rounded-lg border border-[#2e323c] bg-[#13151b] px-3 py-1.5 font-medium text-[#f8fafc] disabled:opacity-40 disabled:cursor-not-allowed hover:border-[#e07a5f]/50 cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            </PanelCard>
+          </StaggerView>
         )}
 
         {/* 5. PARKING CONFIGURATION */}
@@ -692,225 +896,417 @@ export function AdminWorkspace({
 
         {/* 3. PARKING MANAGER MANAGEMENT */}
         {section === 'managers' && (
-          <StaggerView wrap={false} className="grid lg:grid-cols-3 gap-6">
-            <StaggerCard>
-            <form
-              onSubmit={handleCreateManager}
-              className="rounded-xl bg-[#13151b] border border-[#262932] p-5 space-y-3.5 text-xs h-fit"
-            >
-              <h2 className="text-sm font-semibold text-white">Create a Parking Manager</h2>
-              <p className="text-[11px] text-[#94a3b8] leading-relaxed">
-                The manager signs in on the login screen and lands on the Parking Manager Panel for
-                your facility.
-              </p>
-
-              <div className="rounded-lg border border-[#e07a5f]/30 bg-[#e07a5f]/10 px-3 py-2">
-                <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#e07a5f]">
-                  <Building2 className="w-3 h-3" /> Your facility
-                </div>
-                <div className="mt-0.5 font-mono text-[11px] text-[#cbd5e1]">
-                  {managerFacility
-                    ? `${managerFacility.code} · ${managerFacility.name}`
-                    : 'No facility linked to this admin account yet'}
-                </div>
-              </div>
-
-              <label className="block space-y-1">
-                <span className="text-[#94a3b8]">Manager Full Name</span>
-                <input
-                  required
-                  minLength={2}
-                  maxLength={100}
-                  placeholder="Rohit Sharma"
-                  value={managerName}
-                  onChange={(e) => setManagerName(e.target.value)}
-                  className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-white"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-[#94a3b8]">Manager Email</span>
-                <input
-                  type="email"
-                  required
-                  placeholder="manager@slotix.ai"
-                  value={managerEmail}
-                  onChange={(e) => setManagerEmail(e.target.value)}
-                  className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 text-white font-mono"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-[#94a3b8]">Set Password</span>
-                <div className="relative">
-                  <input
-                    type={showManagerPassword ? 'text' : 'password'}
-                    required
-                    minLength={6}
-                    maxLength={128}
-                    autoComplete="new-password"
-                    placeholder="At least 6 characters"
-                    value={managerPassword}
-                    onChange={(e) => setManagerPassword(e.target.value)}
-                    className="w-full rounded-lg bg-[#13151b] border border-[#2e323c] px-3 py-2 pr-9 text-white"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowManagerPassword((value) => !value)}
-                    aria-label={showManagerPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#94a3b8] hover:text-white cursor-pointer"
-                  >
-                    {showManagerPassword ? (
-                      <EyeOff className="w-3.5 h-3.5" />
-                    ) : (
-                      <Eye className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
-              </label>
-
-              <MorphActionButton
-                type="submit"
-                variant="copper"
-                label="Create Parking Manager"
-                actionIcon={UserPlus}
-                loading={busyKey === 'create-mgr'}
-                success={Boolean(createdManager) && busyKey !== 'create-mgr'}
-                disabled={!managerFacility}
-                className="w-full rounded-lg py-2.5"
+          <StaggerView className="space-y-5">
+            <div className="slotix-stagger grid grid-cols-2 lg:grid-cols-3 gap-3.5">
+              <MetricCard
+                label="Assigned Managers"
+                icon={UserCog}
+                accent="turquoise"
+                value={<RollingNumber value={assignments.length} />}
+                sublabel={managerFacility ? `Scoped to ${managerFacility.code}` : 'Facility assignments'}
+                progress={
+                  locations.length > 0
+                    ? Math.min(100, Math.round((assignments.length / locations.length) * 100))
+                    : assignments.length > 0
+                      ? 100
+                      : 0
+                }
               />
-
-              {createdManager && (
-                <div className="rounded-lg border border-[#e07a5f]/30 bg-[#e07a5f]/10 p-3 space-y-1.5">
-                  <div className="text-[11px] font-semibold text-[#f28c6b]">
-                    Manager created. Share these sign-in details.
-                  </div>
-                  <div className="font-mono text-[11px] text-[#cbd5e1] break-all">
-                    {createdManager.fullName}
-                  </div>
-                  <div className="font-mono text-[11px] text-[#cbd5e1] break-all">
-                    Email: {createdManager.email}
-                  </div>
-                  <div className="font-mono text-[11px] text-[#cbd5e1] break-all">
-                    Password: {createdManager.password}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setCreatedManager(null)}
-                    className="text-[11px] text-[#94a3b8] hover:text-white cursor-pointer"
-                  >
-                    Dismiss
-                  </button>
-                </div>
-              )}
-            </form>
-            </StaggerCard>
-
-            <StaggerCard className="lg:col-span-2">
-            <div className="rounded-xl bg-[#13151b] border border-[#262932] divide-y divide-[#262932]/80 h-fit overflow-hidden">
-              <div className="flex flex-wrap items-center gap-2 px-4 py-3">
-                <h2 className="text-sm font-semibold text-white">Assigned Managers</h2>
-                <span className="rounded-full border border-[#2e323c] bg-[#1a1e28] px-2 py-0.5 text-[11px] text-[#94a3b8]">
-                  {assignments.length}
-                </span>
-                {managerFacility && (
-                  <span className="ml-auto font-mono text-[11px] text-[#e07a5f]">
-                    {managerFacility.code}
-                  </span>
-                )}
-              </div>
-              {assignments.length === 0 ? (
-                <div className="p-8 text-center text-xs text-[#94a3b8]">
-                  No managers at {managerFacility ? managerFacility.name : 'your facility'} yet.
-                </div>
-              ) : (
-                assignments.map((a) => (
-                  <div key={a.id} className="p-4 flex items-center justify-between gap-4">
-                    <div>
-                      <div className="text-sm font-semibold text-white">{a.managerName}</div>
-                      <div className="text-xs text-[#94a3b8]">
-                        {a.managerEmail} · Assigned to{' '}
-                        <span className="text-[#e07a5f] font-mono">{a.locationCode}</span> (
-                        {a.locationName})
-                      </div>
-                    </div>
-                    <HoldToDelete
-                      onConfirm={() => void handleRevokeAssignment(a.id)}
-                      busy={busyKey === `revoke-${a.id}`}
-                      idleLabel="Hold to delete"
-                      aria-label="Hold to delete manager assignment"
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500/25 bg-rose-500/[0.06] px-2 py-1.5 text-[11px] font-medium text-rose-300 hover:bg-rose-500/15 cursor-pointer disabled:opacity-50"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </HoldToDelete>
-                  </div>
-                ))
-              )}
+              <MetricCard
+                label="Facilities in Scope"
+                icon={Building2}
+                accent="emerald"
+                value={<RollingNumber value={locations.length} />}
+                sublabel={`${activeFacilitiesCount} active`}
+                progress={
+                  locations.length > 0 ? Math.round((activeFacilitiesCount / locations.length) * 100) : 0
+                }
+              />
+              <MetricCard
+                label="Primary Facility"
+                icon={ShieldCheck}
+                accent="amber"
+                value={managerFacility ? managerFacility.code : 'Unlinked'}
+                sublabel={managerFacility ? managerFacility.name : 'Link an admin facility first'}
+                progress={managerFacility ? 100 : 0}
+              />
             </div>
-            </StaggerCard>
+
+            <div className="grid lg:grid-cols-3 gap-6">
+              <PanelCard
+                title="Create a Parking Manager"
+                subtitle="The manager signs in on the login screen and lands on the Parking Manager Panel for your facility."
+                icon={UserPlus}
+                className="slotix-no-lift h-fit"
+              >
+                <form onSubmit={handleCreateManager} className="space-y-3.5 text-xs">
+                  <div className="rounded-lg border border-[#e07a5f]/30 bg-[#e07a5f]/10 px-3 py-2">
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#e07a5f]">
+                      <Building2 className="w-3 h-3" /> Your facility
+                    </div>
+                    <div className="mt-0.5 font-mono text-[11px] text-[#cbd5e1]">
+                      {managerFacility
+                        ? `${managerFacility.code} · ${managerFacility.name}`
+                        : 'No facility linked to this admin account yet'}
+                    </div>
+                  </div>
+
+                  <label className="block space-y-1">
+                    <span className="text-[#94a3b8]">Manager Full Name</span>
+                    <input
+                      required
+                      minLength={2}
+                      maxLength={100}
+                      placeholder="Rohit Sharma"
+                      value={managerName}
+                      onChange={(e) => setManagerName(e.target.value)}
+                      className={settingsInputClass}
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-[#94a3b8]">Manager Email</span>
+                    <input
+                      type="email"
+                      required
+                      placeholder="manager@slotix.ai"
+                      value={managerEmail}
+                      onChange={(e) => setManagerEmail(e.target.value)}
+                      className={`${settingsInputClass} font-mono`}
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-[#94a3b8]">Set Password</span>
+                    <div className="relative">
+                      <input
+                        type={showManagerPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        maxLength={128}
+                        autoComplete="new-password"
+                        placeholder="At least 6 characters"
+                        value={managerPassword}
+                        onChange={(e) => setManagerPassword(e.target.value)}
+                        className={`${settingsInputClass} pr-9`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowManagerPassword((value) => !value)}
+                        aria-label={showManagerPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-[#94a3b8] hover:text-white cursor-pointer"
+                      >
+                        {showManagerPassword ? (
+                          <EyeOff className="w-3.5 h-3.5" />
+                        ) : (
+                          <Eye className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </label>
+
+                  <MorphActionButton
+                    type="submit"
+                    variant="copper"
+                    label="Create Parking Manager"
+                    actionIcon={UserPlus}
+                    loading={busyKey === 'create-mgr'}
+                    success={Boolean(createdManager) && busyKey !== 'create-mgr'}
+                    disabled={!managerFacility}
+                    className="w-full rounded-lg py-2.5"
+                  />
+
+                  {createdManager && (
+                    <div className="rounded-lg border border-[#e07a5f]/30 bg-[#e07a5f]/10 p-3 space-y-1.5">
+                      <div className="text-[11px] font-semibold text-[#f28c6b]">
+                        Manager created. Share these sign-in details.
+                      </div>
+                      <div className="font-mono text-[11px] text-[#cbd5e1] break-all">
+                        {createdManager.fullName}
+                      </div>
+                      <div className="font-mono text-[11px] text-[#cbd5e1] break-all">
+                        Email: {createdManager.email}
+                      </div>
+                      <div className="font-mono text-[11px] text-[#cbd5e1] break-all">
+                        Password: {createdManager.password}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCreatedManager(null)}
+                        className="text-[11px] text-[#94a3b8] hover:text-white cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
+                </form>
+              </PanelCard>
+
+              <PanelCard
+                className="lg:col-span-2 slotix-no-lift h-fit"
+                title="Assigned Managers"
+                subtitle={`${assignments.length} active location staff assignment${assignments.length === 1 ? '' : 's'}`}
+                icon={Users}
+                action={
+                  managerFacility ? (
+                    <StatusPill tone="emerald">{managerFacility.code}</StatusPill>
+                  ) : undefined
+                }
+              >
+                {assignments.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-[#94a3b8]">
+                    No managers at {managerFacility ? managerFacility.name : 'your facility'} yet.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {assignments.map((a) => (
+                      <div
+                        key={a.id}
+                        className="slotix-mini slotix-card-hover relative flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/[0.08] p-3.5"
+                      >
+                        <div className="relative z-10 flex min-w-0 items-center gap-3">
+                          <span className="slotix-mini-icon h-8 w-8 shrink-0 rounded-lg">
+                            <UserCog className="h-3.5 w-3.5" />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-semibold text-white">{a.managerName}</div>
+                            <div className="truncate text-xs text-[#94a3b8]">
+                              {a.managerEmail} · Assigned to{' '}
+                              <span className="text-[#e07a5f] font-mono">{a.locationCode}</span> (
+                              {a.locationName})
+                            </div>
+                          </div>
+                        </div>
+                        <div className="relative z-10">
+                          <HoldToDelete
+                            onConfirm={() => void handleRevokeAssignment(a.id)}
+                            busy={busyKey === `revoke-${a.id}`}
+                            idleLabel="Hold to delete"
+                            aria-label="Hold to delete manager assignment"
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/25 bg-rose-500/[0.06] px-2.5 py-1.5 text-[11px] font-medium text-rose-300 hover:bg-rose-500/15 cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </HoldToDelete>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </PanelCard>
+            </div>
           </StaggerView>
         )}
 
         {/* 5. FINANCIAL MANAGEMENT (NO Platform Commission Management) */}
         {section === 'finance' && (
           <StaggerView className="space-y-5">
-            <div className="grid sm:grid-cols-3 gap-4">
-              {(
-                [
-                  { id: 'cash', label: 'In Cash', cents: financeSummary.cashCents, tone: 'text-[#f28c6b]' },
-                  { id: 'online', label: 'Online Payment', cents: financeSummary.onlineCents, tone: 'text-[#e07a5f]' },
-                  { id: 'pending', label: 'Pending Payment', cents: financeSummary.pendingCents, tone: 'text-amber-400' },
-                ] as const
-              ).map((card) => {
-                const active = financeFilter === card.id;
-                return (
-                  <button
-                    key={card.id}
-                    type="button"
-                    onClick={() => setFinanceFilter(card.id)}
-                    aria-pressed={active}
-                    className={`slotix-panel rounded-xl bg-[#13151b] border p-4 text-left cursor-pointer transition-colors ${
-                      active ? 'border-[#e07a5f]/60' : 'border-[#262932] hover:border-[#2e323c]'
-                    }`}
-                  >
-                    <div className="text-xs text-[#94a3b8]">{card.label}</div>
-                    <div className={`font-mono text-2xl font-bold mt-1 tabular-nums ${card.tone}`}>
-                      {formatCurrency(card.cents)}
-                    </div>
-                  </button>
-                );
-              })}
+            <div className="slotix-stagger grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <button
+                type="button"
+                onClick={() => setFinanceFilter('all')}
+                aria-pressed={financeFilter === 'all'}
+                className="w-full text-left rounded-2xl cursor-pointer focus-visible:outline-2 focus-visible:outline-[#e07a5f]"
+              >
+                <MetricCard
+                  label="Net Verified Revenue"
+                  icon={CreditCard}
+                  accent="emerald"
+                  className={financeFilter === 'all' ? 'ring-1 ring-[#e07a5f]/70' : ''}
+                  value={<RollingNumber value={Math.round(netVerifiedCents / 100)} format={(n) => formatCurrency(Math.round(n * 100))} />}
+                  sublabel={`${formatCurrency(financeSummary.refundedCents)} refunded`}
+                  aside={
+                    <RadialGauge
+                      value={
+                        totalFinanceVolumeCents > 0
+                          ? Math.round((netVerifiedCents / totalFinanceVolumeCents) * 100)
+                          : 0
+                      }
+                      size={52}
+                    />
+                  }
+                  progress={
+                    totalFinanceVolumeCents > 0
+                      ? Math.round((netVerifiedCents / totalFinanceVolumeCents) * 100)
+                      : 0
+                  }
+                />
+              </button>
+              <button
+                type="button"
+                onClick={() => setFinanceFilter('cash')}
+                aria-pressed={financeFilter === 'cash'}
+                className="w-full text-left rounded-2xl cursor-pointer focus-visible:outline-2 focus-visible:outline-[#e07a5f]"
+              >
+                <MetricCard
+                  label="In Cash"
+                  icon={Wallet}
+                  accent="turquoise"
+                  className={financeFilter === 'cash' ? 'ring-1 ring-[#e07a5f]/70' : ''}
+                  value={<RollingNumber value={Math.round(financeSummary.cashCents / 100)} format={(n) => formatCurrency(Math.round(n * 100))} />}
+                  sublabel="Walk-in cash collected"
+                  progress={
+                    totalFinanceVolumeCents > 0
+                      ? Math.round((financeSummary.cashCents / totalFinanceVolumeCents) * 100)
+                      : 0
+                  }
+                />
+              </button>
+              <button
+                type="button"
+                onClick={() => setFinanceFilter('online')}
+                aria-pressed={financeFilter === 'online'}
+                className="w-full text-left rounded-2xl cursor-pointer focus-visible:outline-2 focus-visible:outline-[#e07a5f]"
+              >
+                <MetricCard
+                  label="Online Payment"
+                  icon={CreditCard}
+                  accent="cyan"
+                  className={financeFilter === 'online' ? 'ring-1 ring-[#e07a5f]/70' : ''}
+                  value={<RollingNumber value={Math.round(financeSummary.onlineCents / 100)} format={(n) => formatCurrency(Math.round(n * 100))} />}
+                  sublabel="UPI / gateway verified"
+                  progress={
+                    totalFinanceVolumeCents > 0
+                      ? Math.round((financeSummary.onlineCents / totalFinanceVolumeCents) * 100)
+                      : 0
+                  }
+                />
+              </button>
+              <button
+                type="button"
+                onClick={() => setFinanceFilter('pending')}
+                aria-pressed={financeFilter === 'pending'}
+                className="w-full text-left rounded-2xl cursor-pointer focus-visible:outline-2 focus-visible:outline-[#e07a5f]"
+              >
+                <MetricCard
+                  label="Pending Payment"
+                  icon={Clock}
+                  accent={financeSummary.pendingCents > 0 ? 'amber' : 'emerald'}
+                  className={financeFilter === 'pending' ? 'ring-1 ring-[#e07a5f]/70' : ''}
+                  value={<RollingNumber value={Math.round(financeSummary.pendingCents / 100)} format={(n) => formatCurrency(Math.round(n * 100))} />}
+                  sublabel="Awaiting customer payment"
+                  progress={
+                    totalFinanceVolumeCents > 0
+                      ? Math.round((financeSummary.pendingCents / totalFinanceVolumeCents) * 100)
+                      : 0
+                  }
+                />
+              </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  { id: 'all', label: 'All transactions' },
-                  { id: 'cash', label: 'In Cash' },
-                  { id: 'online', label: 'Online Payment' },
-                  { id: 'pending', label: 'Pending Payment' },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setFinanceFilter(tab.id)}
-                  className={`rounded-full border px-3 py-1.5 text-[11px] font-medium cursor-pointer transition-colors ${
-                    financeFilter === tab.id
-                      ? 'border-[#e07a5f]/50 bg-[#e07a5f]/10 text-[#e07a5f]'
-                      : 'border-[#262932] bg-[#13151b] text-[#94a3b8] hover:text-[#f8fafc]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
+            <div className="grid gap-4 lg:grid-cols-3">
+              <PanelCard
+                className="lg:col-span-2 slotix-no-lift"
+                title="Collections by Payment Channel"
+                subtitle="INR settlement breakdown across Cash, Online, Pending, and Refunds"
+                icon={BarChart3}
+              >
+                <div className="slotix-chart-frame h-[190px] w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={financeChartData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#1a1e28" vertical={false} />
+                      <XAxis dataKey="name" {...chartAxisProps} />
+                      <YAxis {...chartAxisProps} width={56} />
+                      <Tooltip
+                        content={
+                          <ChartTooltip
+                            valueFormatter={(value) => formatCurrency(Math.round(value * 100))}
+                          />
+                        }
+                      />
+                      <Bar dataKey="Amount" fill="#e07a5f" radius={[6, 6, 0, 0]} maxBarSize={52} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </PanelCard>
+
+              <PanelCard
+                className="slotix-no-lift"
+                title="Settlement Summary"
+                subtitle="Live transaction metrics"
+                icon={Wallet}
+              >
+                <div className="grid grid-cols-2 gap-2">
+                  <MiniStat
+                    label="Transactions"
+                    value={financeSummary.totalTransactions}
+                    hint="total records"
+                  />
+                  <MiniStat
+                    label="Gross Verified"
+                    value={financeSummary.verifiedGrossCents}
+                    formatValue={(n) => formatCurrency(Math.round(n))}
+                    tone="emerald"
+                  />
+                  <MiniStat
+                    label="Refunded"
+                    value={financeSummary.refundedCents}
+                    formatValue={(n) => formatCurrency(Math.round(n))}
+                    tone="amber"
+                  />
+                  <MiniStat
+                    label="Settled Share"
+                    value={
+                      totalFinanceVolumeCents > 0
+                        ? Math.round((netVerifiedCents / totalFinanceVolumeCents) * 100)
+                        : 0
+                    }
+                    formatValue={(n) => `${Math.round(n)}%`}
+                    tone="accent"
+                    progress={
+                      totalFinanceVolumeCents > 0
+                        ? Math.round((netVerifiedCents / totalFinanceVolumeCents) * 100)
+                        : 0
+                    }
+                  />
+                </div>
+              </PanelCard>
             </div>
 
-            <div className="rounded-xl bg-[#13151b] border border-[#262932] overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-[#262932] text-[#94a3b8]">
-                  <tr>
-                    <th className="py-3 px-4 font-medium">Provider Ref</th>
+            <PanelCard
+              className="slotix-no-lift"
+              title="Transaction Ledger"
+              subtitle={`Showing ${filteredTransactions.length} transaction${filteredTransactions.length === 1 ? '' : 's'}`}
+              icon={CreditCard}
+              action={
+                <div className="flex flex-wrap items-center gap-1 rounded-full border border-white/[0.08] bg-[#0f1117] p-0.5">
+                  {(
+                    [
+                      { id: 'all', label: 'All transactions' },
+                      { id: 'cash', label: 'In Cash' },
+                      { id: 'online', label: 'Online Payment' },
+                      { id: 'pending', label: 'Pending Payment' },
+                    ] as const
+                  ).map((tab) => {
+                    const active = financeFilter === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setFinanceFilter(tab.id)}
+                        className={`relative rounded-full px-3 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
+                          active ? 'text-[#f8fafc]' : 'text-[#94a3b8] hover:text-[#f8fafc]'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="admin-finance-filter-pill"
+                            transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }}
+                            className="slotix-nav-active slotix-nav-pill pointer-events-none absolute inset-0 z-0 rounded-full border"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="relative z-10">{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              }
+            >
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-[#262932] text-[#94a3b8]">
+                    <tr>
+                      <th className="py-3 px-4 font-medium">Provider Ref</th>
                     <th className="py-3 px-4 font-medium">Facility / Booking</th>
                     <th className="py-3 px-4 font-medium">Customer</th>
                     <th className="py-3 px-4 font-medium">Method</th>
@@ -927,7 +1323,7 @@ export function AdminWorkspace({
                     </tr>
                   ) : (
                     filteredTransactions.map((t) => (
-                      <tr key={t.id}>
+                      <tr key={t.id} className="transition-colors hover:bg-[#e07a5f]/[0.05]">
                         <td className="py-3 px-4 font-mono text-[#cbd5e1]">
                           {t.providerReference}
                         </td>
@@ -976,7 +1372,8 @@ export function AdminWorkspace({
                   )}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </PanelCard>
           </StaggerView>
         )}
 
@@ -990,7 +1387,14 @@ export function AdminWorkspace({
           </StaggerView>
         )}
 
-        {/* 6. SETTINGS & PROFILE */}
+        {/* 6. VEHICLE LOGBOOK */}
+        {section === 'logbook' && (
+          <VehicleLogbookPanel
+            locations={locations.map((loc) => ({ id: loc.id, name: loc.name, code: loc.code }))}
+          />
+        )}
+
+        {/* 7. SETTINGS & PROFILE */}
         {section === 'settings' && (
           <div className="space-y-5">
           <nav className="slotix-profile-tabs" aria-label="Admin settings sections">
@@ -999,6 +1403,7 @@ export function AdminWorkspace({
               { id: 'password', label: 'Change Password', icon: KeyRound },
               { id: 'upi', label: 'UPI & QR Settings', icon: QrCode },
               { id: 'feedback', label: 'Feedback & Report', icon: Send },
+              { id: 'logbook', label: 'Logbook & Crop Storage', icon: BookOpen },
             ] as const).map((entry) => {
               const Icon = entry.icon;
               const active = settingsTab === entry.id;
@@ -1037,6 +1442,12 @@ export function AdminWorkspace({
           {settingsTab === 'upi' && (
             <div className="max-w-xl">
               <UpiSettingsForm />
+            </div>
+          )}
+
+          {settingsTab === 'logbook' && (
+            <div className="max-w-2xl">
+              <CropStorageSettingsCard />
             </div>
           )}
 

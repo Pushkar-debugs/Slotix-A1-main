@@ -1,5 +1,6 @@
 import React from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { RollingNumber } from '../../components/RollingNumber';
 import {
   Activity,
   AlertTriangle,
@@ -295,7 +296,7 @@ export function ManagerDashboardPanels({
         <div className="grid grid-cols-2 gap-2.5 auto-rows-fr">
           <MiniStat
             label="Occupied"
-            value={occupiedSlots}
+            value={<RollingNumber value={occupiedSlots} />}
             tone="rose"
             hint={`of ${totalSlots} slots`}
             icon={Car}
@@ -303,7 +304,7 @@ export function ManagerDashboardPanels({
           />
           <MiniStat
             label="Available"
-            value={availableSlots}
+            value={<RollingNumber value={availableSlots} />}
             tone="accent"
             hint={live && live.full ? 'FULL' : 'ready to book'}
             icon={CheckCircle2}
@@ -311,7 +312,7 @@ export function ManagerDashboardPanels({
           />
           <MiniStat
             label="Reserved"
-            value={reservedSlots}
+            value={<RollingNumber value={reservedSlots} />}
             tone="accent"
             hint="active bookings"
             icon={Building2}
@@ -319,7 +320,7 @@ export function ManagerDashboardPanels({
           />
           <MiniStat
             label="ANPR reads"
-            value={anprReads}
+            value={<RollingNumber value={anprReads} />}
             tone={anprReads > 0 ? 'accent' : 'default'}
             hint={anprHint}
             icon={Camera}
@@ -758,7 +759,10 @@ export function ManagerDashboardPanels({
 
       </div>
 
-      <RoiPlateStrip detections={roiDetections} />
+      <RoiPlateStrip
+        detections={roiDetections}
+        scanContextKey={`${selectedLocationId ?? 'all'}|${demo.demoMode ? 'demo' : 'live'}`}
+      />
 
       <AnprActivityPanel onOpenSection={() => onSelectSection('cctv')} />
     </StaggerView>

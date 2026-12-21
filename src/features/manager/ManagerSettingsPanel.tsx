@@ -1,18 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Cctv, KeyRound, Lock, QrCode, Save, ShieldCheck, Sliders, UserCheck, UserCircle2 } from 'lucide-react';
+import { Cctv, Database, KeyRound, Lock, QrCode, Save, ShieldCheck, Sliders, UserCheck, UserCircle2 } from 'lucide-react';
 import { MorphActionButton } from '../../components/MorphActionButton';
 import { apiRequest } from '../../services/api';
 import { useToast } from '../../components/Toast';
 import { useAuth } from '../../context/AuthContext';
 import { AvatarEditor } from '../../components/ProfileAvatar';
 import { UpiSettingsForm } from '../../components/UpiSettingsForm';
+import { CropStorageSettingsCard } from '../logbook/CropStorageSettingsCard';
 import { StaggerView, TAB_CONTAINER_TRANSITION } from '../../components/StaggerView';
 
 const inputClass =
   'w-full rounded-lg border border-white/[0.08] bg-[#0f1117] px-3 py-2 text-xs text-[#f8fafc] placeholder:text-[#64748b] outline-none transition-colors focus:border-[#e07a5f] focus:ring-2 focus:ring-[#e07a5f]/20';
 
-type SettingsTab = 'profile' | 'password' | 'upi';
+type SettingsTab = 'profile' | 'password' | 'upi' | 'logbook';
 
 type IconType = React.ComponentType<{ className?: string }>;
 
@@ -137,6 +138,7 @@ export function ManagerSettingsPanel() {
           { id: 'profile', label: 'Profile details', icon: UserCircle2 },
           { id: 'password', label: 'Change password', icon: KeyRound },
           { id: 'upi', label: 'UPI & QR settings', icon: QrCode },
+          { id: 'logbook', label: 'Logbook & Crop Storage', icon: Database },
         ] as const).map((entry) => {
           const Icon = entry.icon;
           const active = tab === entry.id;
@@ -317,6 +319,12 @@ export function ManagerSettingsPanel() {
         {tab === 'upi' && (
           <div className="max-w-xl">
             <UpiSettingsForm />
+          </div>
+        )}
+
+        {tab === 'logbook' && (
+          <div className="max-w-xl">
+            <CropStorageSettingsCard />
           </div>
         )}
         </motion.div>

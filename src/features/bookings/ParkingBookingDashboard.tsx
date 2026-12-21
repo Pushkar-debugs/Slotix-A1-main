@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { QRCodeSVG } from 'qrcode.react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -27,6 +26,7 @@ import { useToast } from '../../components/Toast';
 import { ActionButton, SkeletonBlock } from '../../components/ui/SlotixUI';
 import { GlassDatePicker } from '../../components/GlassDateRangePicker';
 import { GlassSelect } from '../../components/GlassSelect';
+import { QrGatePassFrame, QrMetallicSheenLayer } from '../../components/QrGatePassVisuals';
 import { UpiPaymentPanel } from '../../components/UpiPaymentPanel';
 import {
   buildLocalBooking,
@@ -1653,41 +1653,47 @@ export function ParkingBookingDashboard({
               )}
 
               {checkoutStep === 'confirmed' && checkoutSnapshot && (
-                <div className="p-5 sm:p-6 text-center space-y-5">
-                  <div className="inline-flex items-center gap-2 text-[#e07a5f] font-semibold text-sm">
+                <div className="relative overflow-hidden p-5 sm:p-6 text-center space-y-5">
+                  <QrMetallicSheenLayer />
+                  <div className="relative z-10 inline-flex items-center gap-2 text-[#e07a5f] font-semibold text-sm">
                     <CheckCircle2 className="w-5 h-5" />
                     Slot Reserved &amp; Payment Verified
                   </div>
-                  <div className="rounded-lg bg-[#f28c6b]/10 border border-[#f28c6b]/30 p-2.5 text-xs text-[#cbd5e1] text-left leading-relaxed">
+                  <div className="relative z-10 rounded-lg bg-[#f28c6b]/10 border border-[#f28c6b]/30 p-2.5 text-xs text-[#cbd5e1] text-left leading-relaxed">
                     This QR is your <strong>server-signed gate entry pass</strong>, used to walk in at the
                     parking gate after the payment step. It is <strong>not a payment QR</strong>.
                     Payment for this reservation has already been completed.
                   </div>
 
                   {loadingQrPass ? (
-                    <div className="py-8 flex flex-col items-center gap-2 text-xs text-[#94a3b8]">
+                    <div className="relative z-10 py-8 flex flex-col items-center gap-2 text-xs text-[#94a3b8]">
                       <Loader2 className="w-5 h-5 animate-spin text-[#e07a5f]" />
                       Issuing server-signed gate entry pass
                       (this QR is for gate entry, not for payment)
                     </div>
                   ) : signedQrPass ? (
-                    <div className="space-y-2">
-                      <div className="inline-block bg-white p-4 rounded-2xl">
-                        <QRCodeSVG value={signedQrPass.token} size={168} />
-                      </div>
+                    <div className="relative z-10 space-y-2">
+                      <QrGatePassFrame
+                        token={signedQrPass.token}
+                        size={168}
+                        startIso={pendingBooking?.startTime}
+                        endIso={pendingBooking?.endTime}
+                        tokenExpiresAt={signedQrPass.expiresAt}
+                        bookingStatus={pendingBooking?.status ?? 'confirmed'}
+                      />
                       <div className="text-[11px] font-mono text-[#e07a5f]">
                         Cryptographically Signed Gate Token · Expires{' '}
                         {formatDateTime(signedQrPass.expiresAt)}
                       </div>
                     </div>
                   ) : (
-                    <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3.5 text-xs text-amber-200 text-left">
+                    <div className="relative z-10 rounded-xl bg-amber-500/10 border border-amber-500/30 p-3.5 text-xs text-amber-200 text-left">
                       {qrPassError ||
                         'Server-signed QR pass requires QR_SIGNING_SECRET to be configured on the backend.'}
                     </div>
                   )}
 
-                  <div className="space-y-1">
+                  <div className="relative z-10 space-y-1">
                     <div className="font-mono text-lg font-bold text-[#f8fafc]">
                       {pendingBooking.bookingRef}
                     </div>
@@ -1700,7 +1706,7 @@ export function ParkingBookingDashboard({
                     </p>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-center gap-3 pt-1">
+                  <div className="relative z-10 flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-center gap-3 pt-1">
                     <a
                       href={buildGoogleMapsNavigationUrl({
                         destinationLat: checkoutSnapshot.locationLat,

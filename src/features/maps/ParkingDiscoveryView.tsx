@@ -42,7 +42,8 @@ import {
   formatDistance,
   formatDurationMillis,
 } from '../../utils/format';
-import { AnimatePresence } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { RollingNumber } from '../../components/RollingNumber';
 import { BookingModal } from '../bookings/BookingModal';
 import { ClusteredParkingMarkers } from './ClusteredParkingMarkers';
 import { DestinationSearchInput } from './DestinationSearchInput';
@@ -171,6 +172,7 @@ export function ParkingDiscoveryView({
   onReportLocation,
   onFeedbackLocation,
 }: ParkingDiscoveryViewProps) {
+  const reducedMotion = useReducedMotion();
   // The booking flow opens as a popup on the map, so the customer never leaves discovery.
   const [bookingLocation, setBookingLocation] = useState<ParkingLocation | null>(null);
   const apiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() || '';
@@ -1012,8 +1014,24 @@ export function ParkingDiscoveryView({
           )}
 
           {/* Selected Parking Facility Details & Routing Panel */}
-          {selectedLocation && (
-            <div className="absolute left-3 right-3 bottom-14 lg:left-auto lg:right-4 lg:bottom-4 lg:w-[400px] z-30 rounded-2xl bg-[#13151b]/96 backdrop-blur-md border border-[#262932] shadow-2xl overflow-hidden max-h-[calc(100vh-110px)] flex flex-col">
+          <AnimatePresence mode="wait">
+            {selectedLocation && (
+              <motion.div
+                key={selectedLocation.id}
+                initial={reducedMotion ? false : { opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={
+                  reducedMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, y: 12, transition: { duration: 0.14, ease: [0.22, 1, 0.36, 1] } }
+                }
+                transition={
+                  reducedMotion
+                    ? { duration: 0 }
+                    : { duration: 0.26, ease: [0.22, 1, 0.36, 1] }
+                }
+                className="absolute left-3 right-3 bottom-14 lg:left-auto lg:right-4 lg:bottom-4 lg:w-[400px] z-30 rounded-2xl bg-gradient-to-b from-[#171a22]/96 to-[#111319]/98 backdrop-blur-md border border-[rgba(224,122,95,0.28)] shadow-[0_22px_50px_rgba(0,0,0,0.62),0_0_24px_rgba(224,122,95,0.12)] overflow-hidden max-h-[calc(100vh-110px)] flex flex-col"
+              >
               <div className="p-4 border-b border-[#262932] flex items-start justify-between gap-3 shrink-0">
                 <div className="min-w-0">
                   <div className="text-[11px] text-[#e07a5f] font-mono">
@@ -1077,8 +1095,10 @@ export function ParkingDiscoveryView({
                         selectedLocation
                       )}`}
                     >
-                      {selectedLocation.availableSlots}
-                      <span className="text-xs text-[#64748b]">/{selectedLocation.totalSlots}</span>
+                      <RollingNumber value={selectedLocation.availableSlots} />
+                      <span className="text-xs text-[#64748b]">
+                        /<RollingNumber value={selectedLocation.totalSlots} />
+                      </span>
                     </div>
                     <div className="text-[11px] text-[#94a3b8] mt-0.5">Slots Free</div>
                   </div>
@@ -1258,8 +1278,9 @@ export function ParkingDiscoveryView({
                   </button>
                 </div>
               </div>
-            </div>
-          )}
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Mobile & Tablet Expandable Results Bottom Sheet (clears mobile bottom bar cleanly) */}
           <div className="lg:hidden fixed inset-x-0 bottom-14 md:bottom-0 z-20 bg-[#13151b] border-t border-[#262932] rounded-t-2xl shadow-2xl">

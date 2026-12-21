@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
-import { QRCodeSVG } from 'qrcode.react';
 import {
   AlertCircle,
   Calendar,
@@ -23,6 +22,7 @@ import { useToast } from '../../components/Toast';
 import { UpiPaymentPanel } from '../../components/UpiPaymentPanel';
 import { SlideToPay } from '../../components/SlideToPay';
 import { DriveOffConfirm } from '../../components/DriveOffConfirm';
+import { QrGatePassFrame, QrMetallicSheenLayer } from '../../components/QrGatePassVisuals';
 import { BookingRecord, ParkingLocation, Vehicle } from '../../types/slotix';
 import { MorphActionButton } from '../../components/MorphActionButton';
 import { GlassDatePicker, GlassTimePicker } from '../../components/GlassDateRangePicker';
@@ -1093,7 +1093,9 @@ export function BookingModal({
 
             {/* STEP 3: CONFIRMED PASS */}
             {step === 'confirmed' && pendingBooking && (
-              <div className="text-center space-y-5 py-2">
+              <div className="relative overflow-hidden rounded-xl text-center space-y-5 py-3 px-2">
+                <QrMetallicSheenLayer />
+                <div className="relative z-10">
                 <DriveOffConfirm
                   bookingRef={pendingBooking.bookingRef}
                   slotCode={pendingBooking.slotCode}
@@ -1109,7 +1111,7 @@ export function BookingModal({
                   initial={{ opacity: 0, y: 8 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-                  className="space-y-5"
+                  className="space-y-5 mt-5"
                 >
                 <div className="inline-flex items-center gap-2 text-[#f28c6b] font-semibold text-sm">
                   <CheckCircle2 className="w-5 h-5" />
@@ -1118,10 +1120,15 @@ export function BookingModal({
 
                 {signedQrPass ? (
                   <div className="space-y-2">
-                    <div className="inline-block bg-white p-4 rounded-xl border border-[#f28c6b]/30">
-                      <div className="text-[11px] font-semibold text-[#f28c6b] mb-1.5">Gate Entry Pass</div>
-                      <QRCodeSVG value={signedQrPass.token} size={160} />
-                    </div>
+                    <QrGatePassFrame
+                      token={signedQrPass.token}
+                      size={160}
+                      title="Gate Entry Pass"
+                      startIso={pendingBooking.startTime}
+                      endIso={pendingBooking.endTime}
+                      tokenExpiresAt={signedQrPass.expiresAt}
+                      bookingStatus={pendingBooking.status}
+                    />
                     <p className="text-[11px] font-mono text-[#e07a5f]">
                       Server-signed gate token · Expires {formatDateTime(signedQrPass.expiresAt)} · for walk-in entry only — not a payment QR
                     </p>
@@ -1166,6 +1173,7 @@ export function BookingModal({
                 </div>
                 </motion.div>
                 )}
+                </div>
               </div>
             )}
           </div>

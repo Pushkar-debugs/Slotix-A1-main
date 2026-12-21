@@ -237,7 +237,7 @@ export const bookings = pgTable(
     status: text('status').notNull().default('pending_payment'), // 'pending_payment' | 'confirmed' | 'active' | 'completed' | 'cancelled'
     paymentStatus: text('payment_status').notNull().default('unpaid'), // 'unpaid' | 'pending' | 'paid' | 'refunded' | 'failed'
     // Pay Later: how the customer settled at the facility, and when.
-    paymentMethod: text('payment_method'), // 'cash' | 'online' | null
+    paymentMethod: text('payment_method'), // 'cash' | 'upi' | 'card' | 'online' | null
     paidAt: timestamp('paid_at', { withTimezone: true }),
     cancellationReason: text('cancellation_reason').default(''),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -459,6 +459,8 @@ export const cctvEvents = pgTable(
     // Evidence images captured by the ANPR pipeline (relative storage paths).
     vehicleImageRef: text('vehicle_image_ref').default(''),
     plateImageRef: text('plate_image_ref').default(''),
+    // Vehicle Logbook crop: Supabase Storage object path in the private `plate-crops` bucket.
+    cropImagePath: text('crop_image_path').default(''),
     // 'unmatched' | 'booking_matched' | 'session_open' | 'session_closed' | 'no_slot'
     matchStatus: text('match_status').default('unmatched'),
     sessionId: integer('session_id').references(() => parkingSessions.id, { onDelete: 'set null' }),

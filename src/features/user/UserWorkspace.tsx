@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { QRCodeSVG } from 'qrcode.react';
 import {
   CalendarClock,
   Car,
@@ -40,6 +39,12 @@ import { UserProfileExtras } from './UserProfileExtras';
 import { AvatarEditor } from '../../components/ProfileAvatar';
 import { UpiPaymentPanel } from '../../components/UpiPaymentPanel';
 import { HoldToDelete } from '../../components/HoldToDelete';
+import {
+  PassCountdownRing,
+  QrGatePassFrame,
+  QrMetallicSheenLayer,
+} from '../../components/QrGatePassVisuals';
+import { RefreshParkingLane, useRefreshAnimation } from '../../components/RefreshParkingLane';
 import { UserDashboardPanels, UserNotification } from '../dashboards/UserDashboardPanels';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { StaggerCard, StaggerView, TAB_CONTAINER_TRANSITION } from '../../components/StaggerView';
@@ -568,6 +573,8 @@ export function UserWorkspace({
     bookingFilter === 'all' ? true : b.status === bookingFilter
   );
 
+  const refreshLane = useRefreshAnimation();
+
   const sectionMeta: Record<UserSection, { label: string; icon: React.ComponentType<{ className?: string }> }> = {
     overview: { label: 'Dashboard & Sessions', icon: Timer },
     bookings: { label: 'Bookings & History', icon: CalendarClock },
@@ -581,6 +588,7 @@ export function UserWorkspace({
     <div className="flex-1 flex flex-col min-h-[calc(100vh-57px)] bg-transparent">
       {/* Main Content (Spacious full-width workspace — navigation consolidated in primary AppShell sidebar) */}
       <main className="flex-1 w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        <div>
         <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2.5">
@@ -609,11 +617,14 @@ export function UserWorkspace({
               size="sm"
               label="Refresh"
               actionIcon={Check}
+              loading={refreshLane.isRefreshing}
               loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
-              onAction={() => loadAll()}
+              onClick={() => void refreshLane.run(() => loadAll())}
               className="rounded-xl px-3 py-2"
             />
           </div>
+        </div>
+        <RefreshParkingLane isRefreshing={refreshLane.isRefreshing} />
         </div>
 
         <AnimatePresence mode="wait">
@@ -691,9 +702,10 @@ export function UserWorkspace({
                     return (
                       <div
                         key={b.id}
-                        className="rounded-xl bg-[#13151b] border border-[#e07a5f]/40 p-5 space-y-4"
+                        className="relative overflow-hidden rounded-xl bg-[#13151b] border border-[#e07a5f]/40 p-5 space-y-4"
                       >
-                        <div className="flex flex-wrap items-start justify-between gap-4">
+                        <QrMetallicSheenLayer />
+                        <div className="relative z-10 flex flex-wrap items-start justify-between gap-4">
                           <div>
                             <div className="text-xs font-mono text-[#f28c6b]">
                               ACTIVE SESSION · {b.bookingRef} · Slot {b.slotCode}
@@ -707,29 +719,39 @@ export function UserWorkspace({
                             </p>
                           </div>
 
-                          <div className="flex items-center gap-6">
+                          <div className="flex items-center gap-5">
                             <div className="text-right">
                               <div className="text-[11px] text-[#94a3b8]">Elapsed</div>
                               <div className="font-mono text-lg font-bold text-white tabular-nums">
                                 {elapsed}
                               </div>
                             </div>
-                            <div className="text-right">
-                              <div className="text-[11px] text-[#94a3b8]">
-                                {countdown.isOverdue ? 'Overstay' : 'Remaining'}
-                              </div>
-                              <div
-                                className={`font-mono text-lg font-bold tabular-nums ${
-                                  countdown.isOverdue ? 'text-rose-400' : 'text-[#e07a5f]'
-                                }`}
-                              >
-                                {countdown.label}
+                            <div className="flex items-center gap-2.5 text-right">
+                              <PassCountdownRing
+                                startIso={sess.entryTime}
+                                endIso={sess.expectedExitTime}
+                                bookingStatus={b.status}
+                                nowMs={nowMs}
+                                showLabel={false}
+                                size={32}
+                              />
+                              <div>
+                                <div className="text-[11px] text-[#94a3b8]">
+                                  {countdown.isOverdue ? 'Overstay' : 'Remaining'}
+                                </div>
+                                <div
+                                  className={`font-mono text-lg font-bold tabular-nums ${
+                                    countdown.isOverdue ? 'text-rose-400' : 'text-[#e07a5f]'
+                                  }`}
+                                >
+                                  {countdown.label}
+                                </div>
                               </div>
                             </div>
                           </div>
                         </div>
 
-                        <div className="pt-3 border-t border-[#262932] flex flex-wrap items-center justify-between gap-3">
+                        <div className="relative z-10 pt-3 border-t border-[#262932] flex flex-wrap items-center justify-between gap-3">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-xs text-[#94a3b8] mr-1">Extend stay:</span>
                             {[30, 60, 120].map((mins) => (
@@ -799,15 +821,25 @@ export function UserWorkspace({
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-4">
-                        <div>
-                          <div className="text-[11px] text-[#94a3b8]">
-                            {hasStarted ? 'Window ends in' : 'Parking starts in'}
-                          </div>
-                          <div className="font-mono text-xl font-bold text-[#e07a5f] tabular-nums">
-                            {hasStarted ? endClock.label : startClock.label}
-                          </div>
-                          <div className="text-[10px] text-[#94a3b8] tabular-nums">
-                            Ends {formatDateTime(b.endTime)}
+                        <div className="flex items-center gap-2.5">
+                          <PassCountdownRing
+                            startIso={b.startTime}
+                            endIso={b.endTime}
+                            bookingStatus={b.status}
+                            nowMs={nowMs}
+                            showLabel={false}
+                            size={30}
+                          />
+                          <div>
+                            <div className="text-[11px] text-[#94a3b8]">
+                              {hasStarted ? 'Window ends in' : 'Parking starts in'}
+                            </div>
+                            <div className="font-mono text-xl font-bold text-[#e07a5f] tabular-nums">
+                              {hasStarted ? endClock.label : startClock.label}
+                            </div>
+                            <div className="text-[10px] text-[#94a3b8] tabular-nums">
+                              Ends {formatDateTime(b.endTime)}
+                            </div>
                           </div>
                         </div>
                       <div className="flex flex-wrap items-center gap-2">
@@ -1389,9 +1421,10 @@ export function UserWorkspace({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.97 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#13151b] border border-[#262932] p-5 sm:p-6 text-center space-y-4 shadow-2xl"
+            className="relative w-full max-w-sm max-h-[90dvh] overflow-y-auto overflow-x-hidden rounded-2xl bg-[#13151b] border border-[#e07a5f]/35 p-5 sm:p-6 text-center space-y-4 shadow-2xl"
           >
-            <div className="flex items-center justify-between">
+            <QrMetallicSheenLayer />
+            <div className="relative z-10 flex items-center justify-between">
               <span className="text-xs font-mono font-semibold text-[#e07a5f]">{qrBooking.bookingRef}</span>
               <button
                 type="button"
@@ -1403,14 +1436,20 @@ export function UserWorkspace({
               </button>
             </div>
             {loadingQrPass ? (
-              <div className="py-10 text-xs text-[#94a3b8]">
+              <div className="relative z-10 py-10 text-xs text-[#94a3b8]">
                 Generating cryptographically signed gate pass...
               </div>
             ) : signedQrPass ? (
-              <div className="space-y-3">
-                <div className="inline-block bg-white p-4 rounded-xl">
-                  <QRCodeSVG value={signedQrPass.token} size={180} />
-                </div>
+              <div className="relative z-10 space-y-3">
+                <QrGatePassFrame
+                  token={signedQrPass.token}
+                  size={180}
+                  startIso={qrBooking.session?.entryTime ?? qrBooking.startTime}
+                  endIso={qrBooking.session?.expectedExitTime ?? qrBooking.endTime}
+                  tokenExpiresAt={signedQrPass.expiresAt}
+                  bookingStatus={qrBooking.status}
+                  nowMs={nowMs}
+                />
                 <div className="text-[11px] font-mono text-[#e07a5f]">
                   Signed {signedQrPass.purpose.toUpperCase()} Token · Expires{' '}
                   {formatDateTime(signedQrPass.expiresAt)}
@@ -1424,12 +1463,12 @@ export function UserWorkspace({
                 </button>
               </div>
             ) : (
-              <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3.5 text-xs text-amber-200 text-left">
+              <div className="relative z-10 rounded-xl bg-amber-500/10 border border-amber-500/30 p-3.5 text-xs text-amber-200 text-left">
                 {qrPassError ||
                   'Unable to issue signed QR pass. Ensure QR_SIGNING_SECRET is configured on the server and booking payment is verified.'}
               </div>
             )}
-            <div className="space-y-1">
+            <div className="relative z-10 space-y-1">
               <div className="text-sm font-bold text-[#f8fafc]">{qrBooking.locationName}</div>
               <div className="text-xs text-[#94a3b8]">
                 Slot {qrBooking.slotCode} · Plate {qrBooking.plateNumber}
