@@ -38,6 +38,7 @@ import { PlateBadge } from '../../components/PlateBadge';
 import { GlassSelect } from '../../components/GlassSelect';
 import { useToast } from '../../components/Toast';
 import { AnimatedNumber, EmptyState, Sparkline } from '../../components/ui/SlotixUI';
+import { CopperSkeleton } from '../../components/CopperSkeleton';
 import { formatCurrency, formatDateTime } from '../../utils/format';
 import {
   ExportableReport,
@@ -53,6 +54,7 @@ import {
 import { useReportsData } from './useReportsData';
 import { StaggerView } from '../../components/StaggerView';
 import { MorphActionButton } from '../../components/MorphActionButton';
+import { RefreshParkingLane, useRefreshAnimation } from '../../components/RefreshParkingLane';
 
 type ReportCategory = 'all' | 'traffic' | 'revenue' | 'capacity';
 
@@ -190,9 +192,9 @@ function DeltaPill({ value, suffix = 'vs previous period' }: { value: number | n
 function CardSkeleton({ className = '' }: { className?: string }) {
   return (
     <div className={`rounded-2xl border border-white/[0.06] bg-[#13151b] p-5 ${className}`}>
-      <div className="slotix-skeleton h-3 w-32 rounded" />
-      <div className="slotix-skeleton mt-3 h-2.5 w-20 rounded" />
-      <div className="slotix-skeleton mt-5 h-[210px] rounded-xl" />
+      <CopperSkeleton className="h-3 w-32 rounded" />
+      <CopperSkeleton className="mt-3 h-2.5 w-20 rounded" />
+      <CopperSkeleton className="mt-5 h-[210px] rounded-xl" />
     </div>
   );
 }
@@ -217,6 +219,8 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
   const [notifiedIds, setNotifiedIds] = useState<number[]>([]);
 
   const { data, loading, error, reload } = useReportsData(range, locationId);
+  const refreshLane = useRefreshAnimation();
+  const showSkeleton = loading || !data;
 
   const containerVariants = {
     hidden: {},
@@ -330,7 +334,8 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
   return (
     <StaggerView className="reports-print space-y-4">
       {/* Controls */}
-      <div className="slotix-no-print flex flex-wrap items-center gap-2 sm:gap-3">
+      <div className="slotix-no-print">
+      <div className="flex flex-wrap items-center gap-2 sm:gap-3">
         <div className="inline-flex rounded-xl border border-white/[0.07] bg-[#13151b] p-1">
           {RANGE_OPTIONS.map((option) => {
             const active = option.key === range;
@@ -393,8 +398,9 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
             size="sm"
             label="Refresh"
             actionIcon={Check}
+            loading={refreshLane.isRefreshing}
             loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
-            onAction={() => reload()}
+            onClick={() => void refreshLane.run(() => reload())}
             className="h-8 min-h-0 rounded-lg px-2.5 text-[11px] font-medium"
           />
           <MorphActionButton
@@ -417,6 +423,8 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
           </button>
         </div>
       </div>
+      <RefreshParkingLane isRefreshing={refreshLane.isRefreshing} />
+      </div>
 
       {error && (
         <div className="flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] px-3 py-2 text-[11px] text-amber-200">
@@ -426,13 +434,13 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
       )}
 
       {/* KPI strip */}
-      {!data ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {showSkeleton ? (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" role="status" aria-label="Loading report metrics">
           {Array.from({ length: 4 }).map((_, index) => (
             <div key={index} className="rounded-2xl border border-white/[0.06] bg-[#13151b] p-4">
-              <div className="slotix-skeleton h-2.5 w-24 rounded" />
-              <div className="slotix-skeleton mt-3 h-7 w-28 rounded" />
-              <div className="slotix-skeleton mt-3 h-8 w-full rounded" />
+              <CopperSkeleton className="h-2.5 w-24 rounded" />
+              <CopperSkeleton className="mt-3 h-7 w-28 rounded-lg" />
+              <CopperSkeleton className="mt-3 h-8 w-full rounded-lg" />
             </div>
           ))}
         </div>
@@ -518,8 +526,8 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
       </div>
 
       {/* Bento grid */}
-      {!data ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      {showSkeleton ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12" role="status" aria-label="Loading report charts">
           <CardSkeleton className="lg:col-span-7" />
           <CardSkeleton className="lg:col-span-5" />
           <CardSkeleton className="lg:col-span-8" />
@@ -548,7 +556,10 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
                     tone="teal"
                     insight={<InsightBadge tone="teal">{deltaLabel(dailyInsight)} vs last day</InsightBadge>}
                   >
-                    <DailyChart data={data} />
+                    <DailyChart
+                      key={`daily-${range}-${locationId}-${data.demo ? 'demo' : 'live'}`}
+                      data={data}
+                    />
                   </ReportCard>
                 )}
 
@@ -562,7 +573,10 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
                       </InsightBadge>
                     }
                   >
-                    <WeeklyChart data={data} />
+                    <WeeklyChart
+                      key={`weekly-${range}-${locationId}-${data.demo ? 'demo' : 'live'}`}
+                      data={data}
+                    />
                   </ReportCard>
                 )}
 
@@ -572,7 +586,10 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
                     tone="emerald"
                     insight={<InsightBadge tone="emerald">{deltaLabel(momGrowth)} MoM</InsightBadge>}
                   >
-                    <MonthlyChart data={data} />
+                    <MonthlyChart
+                      key={`monthly-${range}-${locationId}-${data.demo ? 'demo' : 'live'}`}
+                      data={data}
+                    />
                   </ReportCard>
                 )}
 
@@ -583,6 +600,7 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
                     insight={<InsightBadge tone="sky">{data.utilization.centerPct}% utilized</InsightBadge>}
                   >
                     <UtilizationChart
+                      key={`utilization-${range}-${locationId}-${data.demo ? 'demo' : 'live'}`}
                       data={data}
                       hoverSlice={hoverSlice}
                       hoverZone={hoverZone}
@@ -614,6 +632,7 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
                     }
                   >
                     <EntryExitChart
+                      key={`entryexit-${range}-${locationId}-${data.demo ? 'demo' : 'live'}`}
                       data={data}
                       showEntries={showEntries}
                       showExits={showExits}
@@ -666,12 +685,6 @@ export function ReportsAnalyticsView({ locations }: { locations: LocationOption[
         </div>
       )}
 
-      {loading && data && (
-        <div className="slotix-no-print flex items-center gap-2 text-[10.5px] text-[#64748b]">
-          <span className="h-2 w-2 animate-pulse rounded-full bg-[#e07a5f]" />
-          Updating report for the selected range…
-        </div>
-      )}
     </StaggerView>
   );
 }
@@ -707,7 +720,7 @@ function KpiCard({
   const color = PALETTE[tone];
   return (
     <div
-      className="relative overflow-hidden rounded-2xl border border-white/[0.06] bg-[#13151b] p-4 transition-colors hover:border-white/[0.12]"
+      className="slotix-panel reports-card relative overflow-hidden rounded-2xl border border-white/[0.06] bg-[#13151b] p-4 transition-colors hover:border-white/[0.12]"
       style={{ boxShadow: `inset 0 1px 0 0 ${color}18` }}
     >
       <span
@@ -769,7 +782,7 @@ function ReportCard({
 }) {
   return (
     <section
-      className={`reports-card flex h-full flex-col overflow-hidden rounded-2xl border border-white/[0.06] bg-[#13151b] p-4 transition-colors hover:border-white/[0.12] sm:p-5 ${className}`}
+      className={`slotix-panel reports-card flex h-full flex-col overflow-hidden rounded-2xl border border-white/[0.06] bg-[#13151b] p-4 transition-colors hover:border-white/[0.12] sm:p-5 ${className}`}
     >
       <header className="flex items-start justify-between gap-2">
         <div className="min-w-0">
@@ -807,6 +820,7 @@ function ReportCard({
 /* -------------------------------------------------------------------------- */
 
 function DailyChart({ data }: { data: ReportsDataset }) {
+  const reducedMotion = useReducedMotion();
   const checkIns = data.daily.reduce((sum, row) => sum + row.checkIns, 0);
   const peak = data.daily.reduce((best, row) => Math.max(best, row.parked), 0);
   const avgStay = Math.round(data.daily.reduce((sum, row) => sum + row.avgStay, 0) / Math.max(1, data.daily.length));
@@ -854,6 +868,10 @@ function DailyChart({ data }: { data: ReportsDataset }) {
               strokeWidth={2.4}
               fill="url(#reports-daily-teal)"
               activeDot={{ r: 3, fill: PALETTE.teal, stroke: '#090a0d', strokeWidth: 2 }}
+              isAnimationActive={!reducedMotion}
+              animationDuration={600}
+              animationEasing="ease-out"
+              animationBegin={0}
             />
             <Area
               type="monotone"
@@ -864,6 +882,10 @@ function DailyChart({ data }: { data: ReportsDataset }) {
               strokeDasharray="4 4"
               fill="transparent"
               activeDot={{ r: 2.5, fill: PALETTE.sky, stroke: '#090a0d', strokeWidth: 2 }}
+              isAnimationActive={!reducedMotion}
+              animationDuration={600}
+              animationEasing="ease-out"
+              animationBegin={0}
             />
           </AreaChart>
         </ResponsiveContainer>
@@ -885,6 +907,7 @@ function DailyChart({ data }: { data: ReportsDataset }) {
 /* -------------------------------------------------------------------------- */
 
 function WeeklyChart({ data }: { data: ReportsDataset }) {
+  const reducedMotion = useReducedMotion();
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-2">
@@ -930,8 +953,28 @@ function WeeklyChart({ data }: { data: ReportsDataset }) {
                 fontSize: 9,
               }}
             />
-            <Bar dataKey="weekday" name="Weekday" fill={PALETTE.violet} radius={[6, 6, 0, 0]} maxBarSize={18} />
-            <Bar dataKey="peak" name="Peak" fill={PALETTE.sky} radius={[6, 6, 0, 0]} maxBarSize={18} />
+            <Bar
+              dataKey="weekday"
+              name="Weekday"
+              fill={PALETTE.violet}
+              radius={[6, 6, 0, 0]}
+              maxBarSize={18}
+              isAnimationActive={!reducedMotion}
+              animationDuration={600}
+              animationEasing="ease-out"
+              animationBegin={0}
+            />
+            <Bar
+              dataKey="peak"
+              name="Peak"
+              fill={PALETTE.sky}
+              radius={[6, 6, 0, 0]}
+              maxBarSize={18}
+              isAnimationActive={!reducedMotion}
+              animationDuration={600}
+              animationEasing="ease-out"
+              animationBegin={0}
+            />
           </BarChart>
         </ResponsiveContainer>
       </div>
@@ -955,6 +998,7 @@ function WeeklyChart({ data }: { data: ReportsDataset }) {
 /* -------------------------------------------------------------------------- */
 
 function MonthlyChart({ data }: { data: ReportsDataset }) {
+  const reducedMotion = useReducedMotion();
   const rows = data.monthly.map((row) => ({
     month: row.month,
     revenue: row.revenue / 100,
@@ -1009,7 +1053,17 @@ function MonthlyChart({ data }: { data: ReportsDataset }) {
                 />
               }
             />
-            <Bar dataKey="revenue" name="Revenue" fill="url(#reports-revenue)" radius={[6, 6, 0, 0]} maxBarSize={44} />
+            <Bar
+              dataKey="revenue"
+              name="Revenue"
+              fill="url(#reports-revenue)"
+              radius={[6, 6, 0, 0]}
+              maxBarSize={44}
+              isAnimationActive={!reducedMotion}
+              animationDuration={600}
+              animationEasing="ease-out"
+              animationBegin={0}
+            />
             <Line
               type="monotone"
               dataKey="trend"
@@ -1018,6 +1072,10 @@ function MonthlyChart({ data }: { data: ReportsDataset }) {
               strokeWidth={2.2}
               dot={{ r: 2.5, fill: PALETTE.amber, stroke: '#090a0d', strokeWidth: 1.5 }}
               activeDot={{ r: 4 }}
+              isAnimationActive={!reducedMotion}
+              animationDuration={600}
+              animationEasing="ease-out"
+              animationBegin={0}
             />
           </ComposedChart>
         </ResponsiveContainer>
@@ -1051,6 +1109,7 @@ function UtilizationChart({
   onHoverSlice: (index: number | null) => void;
   onHoverZone: (index: number | null) => void;
 }) {
+  const reducedMotion = useReducedMotion();
   const slices = data.utilization.slices;
   const active = hoverZone !== null ? data.utilization.zones[hoverZone] : null;
   const centerValue = active ? active.pct : data.utilization.centerPct;
@@ -1071,6 +1130,9 @@ function UtilizationChart({
               paddingAngle={3}
               cornerRadius={4}
               stroke="none"
+              isAnimationActive={!reducedMotion}
+              animationDuration={600}
+              animationEasing="ease-out"
               onMouseEnter={(_: unknown, index: number) => onHoverSlice(index)}
               onMouseLeave={() => onHoverSlice(null)}
             >
@@ -1248,6 +1310,7 @@ function EntryExitChart({
   onToggleEntries: () => void;
   onToggleExits: () => void;
 }) {
+  const reducedMotion = useReducedMotion();
   const bothHidden = !showEntries && !showExits;
   return (
     <div className="space-y-3">
@@ -1335,6 +1398,10 @@ function EntryExitChart({
                   strokeWidth={2.2}
                   fill="url(#reports-entries)"
                   activeDot={{ r: 3, fill: PALETTE.emerald, stroke: '#090a0d', strokeWidth: 2 }}
+                  isAnimationActive={!reducedMotion}
+                  animationDuration={600}
+                  animationEasing="ease-out"
+                  animationBegin={0}
                 />
               )}
               {showExits && (
@@ -1346,6 +1413,10 @@ function EntryExitChart({
                   strokeWidth={2.2}
                   fill="url(#reports-exits)"
                   activeDot={{ r: 3, fill: PALETTE.coral, stroke: '#090a0d', strokeWidth: 2 }}
+                  isAnimationActive={!reducedMotion}
+                  animationDuration={600}
+                  animationEasing="ease-out"
+                  animationBegin={0}
                 />
               )}
             </AreaChart>
@@ -1379,6 +1450,7 @@ function OverstayCard({
   onExport: () => void;
   onRemind: (row: ReportsDataset['overstay']['rows'][number]) => void;
 }) {
+  const reducedMotion = useReducedMotion();
   const statusTone = {
     Active: 'border-rose-500/25 bg-rose-500/10 text-rose-300',
     Notified: 'border-amber-500/25 bg-amber-500/10 text-amber-300',
@@ -1386,7 +1458,7 @@ function OverstayCard({
   } as const;
 
   return (
-    <section className="reports-card overflow-hidden rounded-2xl border border-white/[0.06] bg-[#13151b] p-4 transition-colors hover:border-white/[0.12] sm:p-5">
+    <section className="slotix-panel reports-card overflow-hidden rounded-2xl border border-white/[0.06] bg-[#13151b] p-4 transition-colors hover:border-white/[0.12] sm:p-5">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -1456,7 +1528,16 @@ function OverstayCard({
                   cursor={{ fill: 'rgba(255,255,255,0.04)' }}
                   content={<ChartTooltip valueFormatter={(value) => `${value} vehicles`} />}
                 />
-                <Bar dataKey="count" name="Overstays" radius={[0, 6, 6, 0]} maxBarSize={20}>
+                <Bar
+                  dataKey="count"
+                  name="Overstays"
+                  radius={[0, 6, 6, 0]}
+                  maxBarSize={20}
+                  isAnimationActive={!reducedMotion}
+                  animationDuration={600}
+                  animationEasing="ease-out"
+                  animationBegin={0}
+                >
                   {data.overstay.buckets.map((bucket) => (
                     <Cell key={bucket.bucket} fill={bucket.color} />
                   ))}

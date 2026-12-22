@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { timingSafeEqual } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { and, desc, eq, gt, inArray } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
@@ -14,12 +15,19 @@ import {
 } from '../../db/schema.ts';
 import { type AuthRequest, requireAuth, requireRole } from '../../middleware/auth.ts';
 import { createNotification } from '../notify.ts';
+import { readLogbookCropSettings, uploadPlateCrop } from '../plateCropStorage.ts';
 import { getCameraDirection, resolveEventTypeForDirection } from '../anpr/direction.ts';
 import { hasValidStateCode, validateIndianPlate } from '../anpr/plate.ts';
+import { ANPR_EVIDENCE_DIR, ANPR_LIVE_FRAME_DIR, resolveVideoFilePath } from '../paths.ts';
 import {
   anprWorkerSupervisorStatus,
   restartAnprWorkerSupervisor,
 } from '../anpr/workerSupervisor.ts';
+import {
+  consumeCameraFreshSource,
+  getCameraSourceRevision,
+  isCameraFreshSource,
+} from '../anpr/rtspScanner.ts';
 import {
   processAnprEntry,
   processAnprExit,
@@ -39,15 +47,19 @@ import {
  */
 export const anprWorkerRouter = Router();
 
-const EVIDENCE_DIR = resolve(process.cwd(), 'uploads', 'anpr');
-const LIVE_FRAME_DIR = resolve(EVIDENCE_DIR, 'live');
+const EVIDENCE_DIR = ANPR_EVIDENCE_DIR;
+const LIVE_FRAME_DIR = ANPR_LIVE_FRAME_DIR;
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 /**
  * A parked vehicle keeps the same plate in frame, so the worker re-sends that
- * read every few seconds. Accept one event per camera and plate per minute so a
- * stationary car does not flood the events table and the evidence folder.
+ * read every few seconds. Accept one event per camera and plate per cooldown so
+ * a stationary car does not flood the events table and the evidence folder.
  */
-const ANPR_DUPLICATE_COOLDOWN_SEC = 60;
+function duplicateCooldownSeconds(): number {
+  const configured = Number(process.env.ANPR_DUPLICATE_COOLDOWN_SEC);
+  if (Number.isFinite(configured) && configured >= 0) return Math.min(3600, configured);
+  return 60;
+}
 
 interface WorkerHeartbeat {
   cameraId: number;
@@ -71,6 +83,9 @@ const heartbeats = new Map<number, WorkerHeartbeat>();
 // client closes it and we clean it up.
 type SseClient = {
   profileId: number;
+  isGlobalScope: boolean;
+  locationFilter: number | null;
+  locationIds: Set<number>;
   cameraIds: Set<number>;
   send: (data: string) => void;
 };
@@ -119,8 +134,8 @@ async function cameraIdsForLocations(locationIds: number[]): Promise<number[]> {
   return rows.map((row) => row.id);
 }
 
-/** Broadcast a new scan event only to SSE clients allowed to see that camera. */
-function broadcastScanEvent(event: {
+/** Broadcast a new scan event only to SSE clients allowed to see that facility/camera. */
+export function broadcastScanEvent(event: {
   id: number;
   plateText: string;
   confidence: number;
@@ -128,10 +143,18 @@ function broadcastScanEvent(event: {
   eventTimestamp: Date;
   detectedAt?: Date;
   cameraId: number;
+  cameraName?: string;
+  locationId: number;
+  locationName?: string;
+  cropImagePath?: string;
 }) {
   const row = JSON.stringify(event);
   for (const client of sseClients) {
-    if (client.cameraIds.has(event.cameraId)) {
+    const allowed = client.isGlobalScope
+      ? (!client.locationFilter || client.locationFilter === event.locationId) &&
+        (client.cameraIds.size === 0 || client.cameraIds.has(event.cameraId))
+      : client.cameraIds.has(event.cameraId) && client.locationIds.has(event.locationId);
+    if (allowed) {
       try {
         client.send(row);
       } catch {
@@ -213,20 +236,34 @@ anprWorkerRouter.get('/cameras', requireWorkerToken, async (_req, res) => {
       .where(eq(cameras.enabled, true))
       .orderBy(cameras.id);
 
-    res.json({
-      cameras: rows.map((row) => {
+    const payload = await Promise.all(
+      rows.map(async (row) => {
         // Strip pasted quotes and normalize slashes before resolving the path.
         const videoPath = String(row.videoPath ?? '')
           .trim()
           .replace(/^["']+|["']+$/g, '')
           .trim()
           .replace(/\\/g, '/');
-        // A webcam index ("0") or an absolute path must not be rewritten.
+        // A webcam index ("0") or a stream URL must not be rewritten. Local
+        // files always resolve to the one canonical uploads folder path.
         const resolvedVideo = !videoPath
           ? ''
-          : /^\d{1,3}$/.test(videoPath) || isAbsolute(videoPath)
+          : /^\d{1,3}$/.test(videoPath) || /^(rtsp|rtmp|http|https):\/\//i.test(videoPath)
             ? videoPath
-            : resolve(process.cwd(), videoPath).replace(/\\/g, '/');
+            : isAbsolute(videoPath)
+              ? resolveVideoFilePath(videoPath)
+              : resolve(resolveVideoFilePath(videoPath)).replace(/\\/g, '/');
+        let videoMtimeMs = 0;
+        let videoSize = 0;
+        if (resolvedVideo && existsSync(resolvedVideo)) {
+          try {
+            const info = await stat(resolvedVideo);
+            videoMtimeMs = Math.round(info.mtimeMs);
+            videoSize = info.size;
+          } catch {
+            // The worker will report a clear file error for a missing file.
+          }
+        }
         const rtspUrl = String(row.rtspUrl ?? '')
           .trim()
           .replace(/^["']+|["']+$/g, '')
@@ -236,9 +273,14 @@ anprWorkerRouter.get('/cameras', requireWorkerToken, async (_req, res) => {
           rtspUrl,
           videoPath: resolvedVideo,
           zone: row.zone ?? '',
+          sourceRevision: getCameraSourceRevision(row.id),
+          videoMtimeMs,
+          videoSize,
         };
-      }),
-    });
+      })
+    );
+
+    res.json({ cameras: payload });
   } catch (error) {
     console.error('[ANPR Worker] Camera list failed:', error);
     res.status(500).json({ error: 'Unable to list cameras for the worker.' });
@@ -273,11 +315,13 @@ anprWorkerRouter.post('/scans', requireWorkerToken, async (req, res) => {
           id: cameras.id,
           name: cameras.name,
           locationId: cameras.locationId,
+          locationName: parkingLocations.name,
           zoneId: cameras.zoneId,
           direction: cameras.direction,
           enabled: cameras.enabled,
         })
         .from(cameras)
+        .innerJoin(parkingLocations, eq(cameras.locationId, parkingLocations.id))
         .where(eq(cameras.id, cameraId))
         .limit(1)
     );
@@ -299,23 +343,28 @@ anprWorkerRouter.post('/scans', requireWorkerToken, async (req, res) => {
 
     // Stationary-vehicle guard: skip the write (and the image files) while the
     // same plate was already accepted from this camera inside the cooldown.
+    // A source that was just uploaded/replaced is allowed one immediate read.
+    const cooldownSeconds = duplicateCooldownSeconds();
+    const freshSource = isCameraFreshSource(camera.id);
     const cooldownStart = new Date(
-      eventTimestamp.getTime() - ANPR_DUPLICATE_COOLDOWN_SEC * 1000
+      eventTimestamp.getTime() - cooldownSeconds * 1000
     );
-    const recentRows = await retryOnConnectionError(() =>
-      db
-        .select({ id: cctvEvents.id })
-        .from(cctvEvents)
-        .where(
-          and(
-            eq(cctvEvents.sourceCameraId, String(camera.id)),
-            eq(cctvEvents.plateText, validation.normalized),
-            gt(cctvEvents.eventTimestamp, cooldownStart)
-          )
-        )
-        .orderBy(desc(cctvEvents.eventTimestamp))
-        .limit(1)
-    );
+    const recentRows = freshSource
+      ? []
+      : await retryOnConnectionError(() =>
+          db
+            .select({ id: cctvEvents.id })
+            .from(cctvEvents)
+            .where(
+              and(
+                eq(cctvEvents.sourceCameraId, String(camera.id)),
+                eq(cctvEvents.plateText, validation.normalized),
+                gt(cctvEvents.eventTimestamp, cooldownStart)
+              )
+            )
+            .orderBy(desc(cctvEvents.eventTimestamp))
+            .limit(1)
+        );
     if (recentRows.length > 0) {
       await db
         .update(cameras)
@@ -323,7 +372,7 @@ anprWorkerRouter.post('/scans', requireWorkerToken, async (req, res) => {
         .where(eq(cameras.id, camera.id));
       return res.status(200).json({
         deduplicated: true,
-        cooldownSeconds: ANPR_DUPLICATE_COOLDOWN_SEC,
+        cooldownSeconds,
         existingEventId: recentRows[0].id,
       });
     }
@@ -332,6 +381,30 @@ anprWorkerRouter.post('/scans', requireWorkerToken, async (req, res) => {
     const frameBuffer = decodeImage(req.body?.frameImage);
     const plateImageRef = cropBuffer ? await saveImage(cropBuffer, 'plate') : '';
     const vehicleImageRef = frameBuffer ? await saveImage(frameBuffer, 'frame') : '';
+
+    // Vehicle Logbook crop upload hook: store the small compressed crop in the
+    // private Supabase Storage bucket. Any failure is logged and swallowed so
+    // the text log always writes.
+    let cropImagePath = '';
+    if (cropBuffer) {
+      try {
+        const cropSettings = await readLogbookCropSettings();
+        if (cropSettings.enabled) {
+          cropImagePath =
+            (await uploadPlateCrop(cropBuffer, {
+              locationId: camera.locationId,
+              cameraId: camera.id,
+              detectedAt: eventTimestamp,
+            })) ?? '';
+        }
+      } catch (cropError) {
+        cropImagePath = '';
+        console.error(
+          '[ANPR Worker] Logbook crop upload skipped:',
+          cropError instanceof Error ? cropError.message : 'unknown'
+        );
+      }
+    }
 
     const direction = (camera.direction as 'entry' | 'exit' | 'both') || getCameraDirection(camera);
     const eventType = resolveEventTypeForDirection(direction).eventType;
@@ -355,6 +428,7 @@ anprWorkerRouter.post('/scans', requireWorkerToken, async (req, res) => {
           evidenceReference: vehicleImageRef,
           vehicleImageRef,
           plateImageRef,
+          cropImagePath,
         })
         .onConflictDoNothing({ target: cctvEvents.sourceEventId })
         .returning()
@@ -368,6 +442,9 @@ anprWorkerRouter.post('/scans', requireWorkerToken, async (req, res) => {
     if (inserted.length === 0) {
       return res.status(200).json({ deduplicated: true });
     }
+
+    // The re-uploaded source has now emitted its first fresh read.
+    if (freshSource) consumeCameraFreshSource(camera.id);
 
     const event = inserted[0];
 
@@ -428,6 +505,10 @@ anprWorkerRouter.post('/scans', requireWorkerToken, async (req, res) => {
       eventTimestamp: event.eventTimestamp,
       detectedAt: event.detectedAt ?? event.eventTimestamp,
       cameraId: camera.id,
+      cameraName: camera.name,
+      locationId: camera.locationId,
+      locationName: camera.locationName,
+      cropImagePath,
     });
 
     // Forward the worker's measured OCR time to the console if the worker sent it.
@@ -468,34 +549,52 @@ anprWorkerRouter.post('/scans', requireWorkerToken, async (req, res) => {
  * on a timer. The feed is scoped to the caller's assigned facilities, and a
  * client can narrow it to one camera with ?cameraIds=6,8.
  */
-anprWorkerRouter.get('/scans/stream', requireAuth, requireRole('parking_manager', 'admin'), async (req: AuthRequest, res) => {
-  const assigned = req.assignedLocationIds ?? [];
-  const raw = String(req.query.cameraIds ?? '').trim();
-  const requested = raw
-    ? new Set(raw.split(',').map((s) => Number.parseInt(s.trim(), 10)).filter((n) => Number.isInteger(n) && n > 0))
-    : new Set<number>();
+anprWorkerRouter.get(
+  '/scans/stream',
+  requireAuth,
+  requireRole('parking_manager', 'admin', 'super_admin'),
+  async (req: AuthRequest, res) => {
+    const isGlobalScope =
+      req.effectiveRole === 'super_admin' || req.profile?.role === 'super_admin';
+    const assigned = req.assignedLocationIds ?? [];
+    const locationFilter = parseId(req.query.locationId);
+    const raw = String(req.query.cameraIds ?? '').trim();
+    const requested = raw
+      ? new Set(
+          raw
+            .split(',')
+            .map((s) => Number.parseInt(s.trim(), 10))
+            .filter((n) => Number.isInteger(n) && n > 0)
+        )
+      : new Set<number>();
 
-  let allowedCameraIds: number[] = [];
-  try {
-    allowedCameraIds = await cameraIdsForLocations(assigned);
-  } catch {
-    allowedCameraIds = [];
-  }
-  const allowedSet = new Set(allowedCameraIds);
-  const cameraIds =
-    requested.size > 0
-      ? new Set([...requested].filter((cameraId) => allowedSet.has(cameraId)))
-      : allowedSet;
-
-  const client: SseClient = {
-    profileId: req.profile?.id ?? 0,
-    cameraIds,
-    send(value) {
-      if (!res.writableEnded) {
-        res.write(`data: ${value}\n\n`);
+    let allowedCameraIds: number[] = [];
+    if (!isGlobalScope) {
+      try {
+        allowedCameraIds = await cameraIdsForLocations(assigned);
+      } catch {
+        allowedCameraIds = [];
       }
-    },
-  };
+    }
+    const allowedSet = new Set(allowedCameraIds);
+    const cameraIds = isGlobalScope
+      ? requested
+      : requested.size > 0
+        ? new Set([...requested].filter((cameraId) => allowedSet.has(cameraId)))
+        : allowedSet;
+
+    const client: SseClient = {
+      profileId: req.profile?.id ?? 0,
+      isGlobalScope,
+      locationFilter: isGlobalScope ? locationFilter : null,
+      locationIds: new Set(assigned),
+      cameraIds,
+      send(value) {
+        if (!res.writableEnded) {
+          res.write(`data: ${value}\n\n`);
+        }
+      },
+    };
 
   sseClients.add(client);
 

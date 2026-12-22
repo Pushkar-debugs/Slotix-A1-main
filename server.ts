@@ -21,6 +21,7 @@ import { startAllEnabledCameras } from './src/server/anpr/rtspScanner.ts';
 import { cctvEventsRouter } from './src/server/routes/cctvEventsRoutes.ts';
 import { anprRouter } from './src/server/routes/anprRoutes.ts';
 import { anprWorkerRouter } from './src/server/routes/anprWorkerRoutes.ts';
+import { vehicleLogbookRouter } from './src/server/routes/vehicleLogbookRoutes.ts';
 import { ensureFeatureSchema } from './src/server/featureSchema.ts';
 import { validateStartupSecrets } from './src/server/secrets.ts';
 import {
@@ -117,6 +118,7 @@ export async function createSlotixApp() {
   // Alias used by older clients for plate detection delete/list operations.
   app.use('/api/plate-detections', cctvEventsRouter);
   app.use('/api/anpr/worker', anprWorkerRouter);
+  app.use('/api/vehicle-logbook', vehicleLogbookRouter);
   app.use('/api/anpr', anprRouter);
   app.use('/api/admin/config', adminConfigRouter);
   app.use('/api/admin', adminRouter);

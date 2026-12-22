@@ -158,7 +158,7 @@ DETECT_WIDTH = min(960, max(320, env_int("ANPR_DETECT_WIDTH", 960)))
 FRAME_STRIDE = min(10, max(1, env_int("ANPR_FRAME_STRIDE", 3)))
 # Keep a non-standard plate text only when OCR is very sure.
 NONSTANDARD_CONFIDENCE = min(0.995, max(0.75, env_float("ANPR_NONSTANDARD_CONFIDENCE", 0.90)))
-PREVIEW_SECONDS = max(1.0, env_float("ANPR_PREVIEW_SECONDS", 5.0))
+PREVIEW_SECONDS = max(0.5, env_float("ANPR_PREVIEW_SECONDS", 1.0))
 DETECTOR_MODEL = env_str("ANPR_DETECTOR_MODEL", "yolo-v9-t-384-license-plate-end2end")
 OCR_MODEL = env_str("ANPR_OCR_MODEL", "cct-s-v2-global-model")
 # Detector confidence floor (legacy pipeline value).
@@ -183,7 +183,7 @@ PLATE_TARGET_HEIGHT = max(80, env_int("ANPR_PLATE_HEIGHT", 120))
 # Padding around the detected box, so edge characters are never clipped.
 PLATE_PAD = min(0.20, max(0.05, env_float("ANPR_PLATE_PADDING", 0.12)))
 # A short poll keeps the worker in step with camera edits in the Manager UI.
-CAMERA_REFRESH_SECONDS = max(1.0, env_float("ANPR_CAMERA_REFRESH_SECONDS", 2.0))
+CAMERA_REFRESH_SECONDS = max(0.5, env_float("ANPR_CAMERA_REFRESH_SECONDS", 1.0))
 WORKER_STOP_TIMEOUT_SECONDS = max(2.0, env_float("ANPR_WORKER_STOP_TIMEOUT", 8.0))
 # Retry a paused or starting stream often, so it starts scanning as soon as the
 # phone app accepts the connection.
@@ -219,25 +219,35 @@ HTTP.headers.update(HEADERS)
 # fast-alpr models are not documented as thread-safe, so inference is serialized.
 INFER_LOCK = threading.Lock()
 
-# Plates currently inside the facility: entry seen, no exit yet. Shared by all
-# camera threads so a re-read never posts a second entry for the same vehicle.
+# Plates currently inside the facility: entry seen, no exit yet. Keyed by
+# (camera id, plate) so one camera never blocks another camera or a freshly
+# uploaded clip with the same plate from being detected.
 ACTIVE_ENTRY_LOCK = threading.Lock()
-ACTIVE_ENTRIES: Dict[str, float] = {}
+ACTIVE_ENTRIES: Dict[tuple, float] = {}
 
 
-def mark_vehicle_present(plate: str) -> None:
+def mark_vehicle_present(plate: str, camera_id: int = 0) -> None:
     with ACTIVE_ENTRY_LOCK:
-        ACTIVE_ENTRIES[plate] = time.time()
+        ACTIVE_ENTRIES[(int(camera_id), plate)] = time.time()
 
 
-def mark_vehicle_exited(plate: str) -> None:
+def mark_vehicle_exited(plate: str, camera_id: int = 0) -> None:
     with ACTIVE_ENTRY_LOCK:
-        ACTIVE_ENTRIES.pop(plate, None)
+        ACTIVE_ENTRIES.pop((int(camera_id), plate), None)
 
 
-def vehicle_is_present(plate: str) -> bool:
+def vehicle_is_present(plate: str, camera_id: int = 0) -> bool:
     with ACTIVE_ENTRY_LOCK:
-        return plate in ACTIVE_ENTRIES
+        return (int(camera_id), plate) in ACTIVE_ENTRIES
+
+
+def clear_camera_presence(camera_id: int) -> None:
+    """Forget every present plate for one camera when its source reloads."""
+    marker = int(camera_id)
+    with ACTIVE_ENTRY_LOCK:
+        stale = [key for key in ACTIVE_ENTRIES if key[0] == marker]
+        for key in stale:
+            ACTIVE_ENTRIES.pop(key, None)
 
 # Global ONNX session options, set once before the models are loaded. This
 # keeps the worker from burning CPU across all sessions on a slow box.
@@ -304,6 +314,33 @@ def clean_source(raw: str) -> str:
     return text.replace("\\", "/").strip()
 
 
+def canonical_video_path(raw: str) -> str:
+    """Resolve a local video path against the project root, never the cwd.
+
+    A path copied from another machine that still points at
+    `uploads/camera-videos/<file>` is remapped to this project's canonical folder
+    when that file exists here. Forward slashes keep OpenCV happy on Windows.
+    """
+    source = clean_source(raw)
+    if not source or source.isdigit():
+        return source
+    if source.lower().startswith(("rtsp://", "rtmp://", "http://", "https://")):
+        return source
+    if not os.path.isabs(source):
+        source = os.path.join(PROJECT_ROOT, source)
+    normalized = os.path.normpath(source).replace("\\", "/")
+    if os.path.exists(normalized):
+        return normalized
+    base = os.path.basename(normalized)
+    if base and "/uploads/camera-videos/" in normalized.lower():
+        candidate = os.path.join(
+            PROJECT_ROOT, "uploads", "camera-videos", base
+        ).replace("\\", "/")
+        if os.path.exists(candidate):
+            return candidate
+    return normalized
+
+
 def resolve_source(raw: str, username: str = "", password: str = "") -> str:
     """Turn a camera form value into what cv2.VideoCapture() needs."""
     source = clean_source(raw)
@@ -313,9 +350,7 @@ def resolve_source(raw: str, username: str = "", password: str = "") -> str:
         return merge_credentials(source, username, password)
     if source.lower().startswith(("http://", "https://")):
         return source
-    if not os.path.isabs(source):
-        source = os.path.join(PROJECT_ROOT, source)
-    return os.path.normpath(source).replace("\\", "/")
+    return canonical_video_path(source)
 
 
 def is_video_source(source: str) -> bool:
@@ -702,6 +737,41 @@ def encode_jpeg(image: np.ndarray, quality: int = 80) -> Optional[str]:
     return base64.b64encode(buffer.tobytes()).decode("ascii")
 
 
+# Vehicle Logbook crop thumbnail: max width 320 px, JPEG quality 74 (~10-20 KB).
+CROP_THUMB_MAX_WIDTH = env_int("ANPR_CROP_MAX_WIDTH", 320)
+CROP_THUMB_QUALITY = env_int("ANPR_CROP_QUALITY", 74)
+
+
+def encode_crop_thumbnail(
+    image: np.ndarray, max_width: Optional[int] = None, quality: Optional[int] = None
+) -> Optional[str]:
+    """Return a small compressed JPEG of the plate crop for the Vehicle Logbook.
+
+    Falls back to a plain JPEG encode so a resize problem never blocks the scan.
+    """
+    width_limit = CROP_THUMB_MAX_WIDTH if max_width is None else max_width
+    jpeg_quality = CROP_THUMB_QUALITY if quality is None else quality
+    try:
+        height, width = image.shape[:2]
+        thumb = image
+        if width > width_limit > 0:
+            scale = float(width_limit) / float(width)
+            thumb = cv2.resize(
+                image,
+                (width_limit, max(1, int(round(height * scale)))),
+                interpolation=cv2.INTER_AREA,
+            )
+        encoded = encode_jpeg(thumb, jpeg_quality)
+        if encoded:
+            return encoded
+    except Exception:
+        pass
+    try:
+        return encode_jpeg(image, 74)
+    except Exception:
+        return None
+
+
 def crop_plate(
     frame: np.ndarray, box: Any, scale: float = 1.0, pad_ratio: float = None
 ) -> Optional[np.ndarray]:
@@ -743,6 +813,9 @@ class CameraConfig:
     enabled: bool
     updated_at: str = ""
     direction: str = "both"
+    source_revision: int = 0
+    video_mtime_ms: int = 0
+    video_size: int = 0
 
     def signature(self) -> tuple:
         """Everything that decides which stream this camera worker must read."""
@@ -755,6 +828,9 @@ class CameraConfig:
             self.enabled,
             str(self.updated_at or ""),
             self.direction,
+            self.source_revision,
+            self.video_mtime_ms,
+            self.video_size,
         )
 
     def source_label(self) -> str:
@@ -973,8 +1049,27 @@ class CameraWorker(threading.Thread):
                     cap.release()
                 except Exception:
                     pass
-                self.state.last_error = f"Video file cannot be opened: {source}"
-                return None
+                # Some containers (.mkv, .avi, HEVC) need the FFmpeg backend
+                # selected explicitly on Windows.
+                try:
+                    cap = cv2.VideoCapture(source, cv2.CAP_FFMPEG)
+                except Exception:
+                    cap = cv2.VideoCapture()
+                if not cap.isOpened():
+                    self.state.last_error = f"Video file cannot be opened: {source}"
+                    log(
+                        f"[VIDEO] Camera: {self.camera.name} cannot open "
+                        f"{source} (size={os.path.getsize(source) if os.path.exists(source) else 0} B)"
+                    )
+                    try:
+                        cap.release()
+                    except Exception:
+                        pass
+                    return None
+                log(
+                    f"[VIDEO] Camera: {self.camera.name} opened with the FFmpeg backend -> "
+                    f"{os.path.basename(source)}"
+                )
             return cap
         finally:
             if original is None:
@@ -1004,7 +1099,7 @@ class CameraWorker(threading.Thread):
             "detectedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "engine": "fast-alpr",
             "rawText": raw_text,
-            "cropImage": encode_jpeg(crop) if crop is not None else None,
+            "cropImage": encode_crop_thumbnail(crop) if crop is not None else None,
             "frameImage": encode_jpeg(frame, 70) if frame is not None else None,
         }
         for attempt in (1, 2):
@@ -1150,10 +1245,23 @@ class CameraWorker(threading.Thread):
         frame_interval = 1.0 / fps
         last_frame_at = time.time()
 
+        frame_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+        frame_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        # Short clips (a few seconds) must check every frame, otherwise the
+        # detector can skip the plate entirely. Longer files use the configured
+        # stride to save CPU.
+        detect_stride = FRAME_STRIDE
+        if is_video and total_frames > 0:
+            if total_frames <= 150:
+                detect_stride = 1
+            elif total_frames <= 450:
+                detect_stride = min(detect_stride, 2)
+
         if is_video:
             log(
                 f"[VIDEO] Camera: {self.camera.name} playing "
                 f"{os.path.basename(source)} ({fps:.1f} fps, {total_frames} frames, "
+                f"{frame_width}x{frame_height}, detect_stride={detect_stride}, "
                 "loops at the end)"
             )
 
@@ -1198,7 +1306,7 @@ class CameraWorker(threading.Thread):
             self.state.last_frame_at = last_frame_at
 
             stride_index += 1
-            run_detection = (not is_video) or (FRAME_STRIDE <= 1) or (stride_index % FRAME_STRIDE == 0)
+            run_detection = (not is_video) or (detect_stride <= 1) or (stride_index % detect_stride == 0)
             if run_detection:
                 try:
                     self._process(frame)
@@ -1344,7 +1452,12 @@ class CameraWorker(threading.Thread):
                         continue
                     if bx2 <= bx1 or by2 <= by1:
                         continue
-                    if MIN_PLATE_WIDTH > 0 and (bx2 - bx1) < MIN_PLATE_WIDTH:
+                    # Scale the minimum plate width with the frame so 480p and
+                    # vertical phone clips are not rejected for being small.
+                    effective_min_width = MIN_PLATE_WIDTH
+                    if width > 0 and width < 1280:
+                        effective_min_width = max(24, min(MIN_PLATE_WIDTH, int(width * 0.05)))
+                    if effective_min_width > 0 and (bx2 - bx1) < effective_min_width:
                         continue
                     if bx1 <= PLATE_EDGE_MARGIN or bx2 >= width - PLATE_EDGE_MARGIN:
                         continue
@@ -1470,7 +1583,14 @@ class CameraWorker(threading.Thread):
 
         # Terminal-only duplicate guard: the vehicle already entered and has
         # not exited yet, so do not post a second IN event to the webapp.
-        if self.camera.direction != "exit" and vehicle_is_present(read.plate):
+        # Uploaded video clips loop, so they are never blocked by this guard;
+        # their repeat rate is controlled by the cooldown below and the server
+        # duplicate window.
+        if (
+            self.camera.source_type != "video"
+            and self.camera.direction != "exit"
+            and vehicle_is_present(read.plate, self.camera.id)
+        ):
             self.state.duplicates += 1
             print(
                 f"[anpr] plate {read.plate} skipped already present "
@@ -1489,9 +1609,9 @@ class CameraWorker(threading.Thread):
         )
         if accepted:
             if event_type == "vehicle_entry":
-                mark_vehicle_present(read.plate)
+                mark_vehicle_present(read.plate, self.camera.id)
             elif event_type == "vehicle_exit":
-                mark_vehicle_exited(read.plate)
+                mark_vehicle_exited(read.plate, self.camera.id)
             self.recent[read.plate] = now
             self.state.accepted += 1
             log(
@@ -1695,6 +1815,9 @@ def fetch_cameras() -> List[CameraConfig]:
                 enabled=bool(row.get("enabled")),
                 updated_at=str(row.get("updatedAt") or ""),
                 direction=str(row.get("direction") or "both"),
+                source_revision=int(row.get("sourceRevision") or 0),
+                video_mtime_ms=int(row.get("videoMtimeMs") or 0),
+                video_size=int(row.get("videoSize") or 0),
             )
         )
     return cameras
@@ -1789,6 +1912,7 @@ def main() -> int:
                         "-> stopping worker"
                     )
                     if retire_worker(worker):
+                        clear_camera_presence(camera_id)
                         workers.pop(camera_id, None)
                     continue
                 if new_config.signature() != worker.camera.signature():
@@ -1797,6 +1921,9 @@ def main() -> int:
                         f"{new_config.source_label()} (was {worker.camera.source_label()})"
                     )
                     if retire_worker(worker):
+                        # A newly uploaded/replaced clip starts clean: old plate
+                        # presence and cooldown buffers must not block it.
+                        clear_camera_presence(camera_id)
                         workers.pop(camera_id, None)
                     else:
                         # Keep exactly one thread per camera; retry on the next poll.

@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { motion } from 'motion/react';
-import { QRCodeSVG } from 'qrcode.react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   AlertCircle,
   Calendar,
@@ -23,6 +22,8 @@ import { useToast } from '../../components/Toast';
 import { UpiPaymentPanel } from '../../components/UpiPaymentPanel';
 import { SlideToPay } from '../../components/SlideToPay';
 import { DriveOffConfirm } from '../../components/DriveOffConfirm';
+import { PaymentSuccessOverlay } from '../../components/PaymentMorph';
+import { QrGatePassFrame, QrMetallicSheenLayer } from '../../components/QrGatePassVisuals';
 import { BookingRecord, ParkingLocation, Vehicle } from '../../types/slotix';
 import { MorphActionButton } from '../../components/MorphActionButton';
 import { GlassDatePicker, GlassTimePicker } from '../../components/GlassDateRangePicker';
@@ -76,15 +77,25 @@ export function BookingModal({
   const { profile, signInWithGoogle } = useAuth();
   const { notify } = useToast();
 
+  const reducedMotion = useReducedMotion();
   const [step, setStep] = useState<'configure' | 'checkout' | 'paylater' | 'confirmed'>(
     'configure'
   );
   // Details under the drive-off stage fade in once the car parks the badge.
   const [confirmReveal, setConfirmReveal] = useState(false);
+  const [paymentMorph, setPaymentMorph] = useState(false);
+  const morphTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (step === 'confirmed' || step === 'paylater') setConfirmReveal(false);
   }, [step]);
+
+  useEffect(
+    () => () => {
+      if (morphTimerRef.current !== null) window.clearTimeout(morphTimerRef.current);
+    },
+    []
+  );
   // Pay Now keeps the Razorpay checkout; Pay Later collects the money at the desk.
   const [paymentMode, setPaymentMode] = useState<'now' | 'later'>('now');
   const [checkoutMethod, setCheckoutMethod] = useState<'razorpay' | 'upi'>('upi');
@@ -390,7 +401,6 @@ export function BookingModal({
         },
       });
       setPendingBooking(res.booking);
-      setStep('confirmed');
       try {
         const qr = await apiRequest<{ token: string; expiresAt: string }>(
           `/api/bookings/${res.booking.id}/qr-pass?purpose=entry`
@@ -407,6 +417,17 @@ export function BookingModal({
       }
       notify('Payment verified — your reservation is confirmed.', 'success');
       onCompleted();
+      if (reducedMotion) {
+        setStep('confirmed');
+      } else {
+        setPaymentMorph(true);
+        if (morphTimerRef.current !== null) window.clearTimeout(morphTimerRef.current);
+        morphTimerRef.current = window.setTimeout(() => {
+          morphTimerRef.current = null;
+          setPaymentMorph(false);
+          setStep('confirmed');
+        }, 620);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Payment verification failed.');
     } finally {
@@ -452,6 +473,7 @@ export function BookingModal({
   // Portal to <body>: the map shell uses transformed ancestors, and a fixed popup
   // inside them would paint under the app header.
   return createPortal(
+    <>
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -1093,7 +1115,9 @@ export function BookingModal({
 
             {/* STEP 3: CONFIRMED PASS */}
             {step === 'confirmed' && pendingBooking && (
-              <div className="text-center space-y-5 py-2">
+              <div className="relative overflow-hidden rounded-xl text-center space-y-5 py-3 px-2">
+                <QrMetallicSheenLayer />
+                <div className="relative z-10">
                 <DriveOffConfirm
                   bookingRef={pendingBooking.bookingRef}
                   slotCode={pendingBooking.slotCode}
@@ -1109,7 +1133,7 @@ export function BookingModal({
                   initial={{ opacity: 0, y: 8 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-                  className="space-y-5"
+                  className="space-y-5 mt-5"
                 >
                 <div className="inline-flex items-center gap-2 text-[#f28c6b] font-semibold text-sm">
                   <CheckCircle2 className="w-5 h-5" />
@@ -1118,10 +1142,15 @@ export function BookingModal({
 
                 {signedQrPass ? (
                   <div className="space-y-2">
-                    <div className="inline-block bg-white p-4 rounded-xl border border-[#f28c6b]/30">
-                      <div className="text-[11px] font-semibold text-[#f28c6b] mb-1.5">Gate Entry Pass</div>
-                      <QRCodeSVG value={signedQrPass.token} size={160} />
-                    </div>
+                    <QrGatePassFrame
+                      token={signedQrPass.token}
+                      size={160}
+                      title="Gate Entry Pass"
+                      startIso={pendingBooking.startTime}
+                      endIso={pendingBooking.endTime}
+                      tokenExpiresAt={signedQrPass.expiresAt}
+                      bookingStatus={pendingBooking.status}
+                    />
                     <p className="text-[11px] font-mono text-[#e07a5f]">
                       Server-signed gate token · Expires {formatDateTime(signedQrPass.expiresAt)} · for walk-in entry only — not a payment QR
                     </p>
@@ -1166,12 +1195,15 @@ export function BookingModal({
                 </div>
                 </motion.div>
                 )}
+                </div>
               </div>
             )}
           </div>
         )}
       </motion.div>
-    </motion.div>,
+    </motion.div>
+    <PaymentSuccessOverlay show={paymentMorph} label="Payment verified — opening gate pass…" />
+    </>,
     document.body
   );
 }

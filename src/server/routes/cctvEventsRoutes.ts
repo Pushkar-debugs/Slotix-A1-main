@@ -9,6 +9,7 @@ import { mapDatabaseError } from '../dbErrors.ts';
 import { getCameraDirection, resolveEventTypeForDirection } from '../anpr/direction.ts';
 import { hasValidStateCode, validateIndianPlate } from '../anpr/plate.ts';
 import { computeLiveLocationMetrics } from '../liveMetrics.ts';
+import { deleteCropObjects } from '../plateCropStorage.ts';
 
 export const cctvEventsRouter = Router();
 
@@ -18,6 +19,10 @@ const EVIDENCE_DIR = resolve(process.cwd(), 'uploads', 'anpr');
 
 function managerLocationIds(req: AuthRequest): number[] {
   return req.assignedLocationIds ?? [];
+}
+
+function canDeleteDetections(req: AuthRequest): boolean {
+  return req.effectiveRole === 'super_admin' || req.effectiveRole === 'admin';
 }
 
 function parseId(raw: string): number | null {
@@ -100,6 +105,12 @@ cctvEventsRouter.get('/', async (req: AuthRequest, res) => {
         matchedBookingRef: cctvEvents.matchedBookingRef,
         reviewStatus: cctvEvents.reviewStatus,
         reviewNotes: cctvEvents.reviewNotes,
+        originalPlateNumber: cctvEvents.originalPlateNumber,
+        ocrReviewStatus: cctvEvents.ocrReviewStatus,
+        plateCorrectedBy: cctvEvents.plateCorrectedBy,
+        plateCorrectedByName: cctvEvents.plateCorrectedByName,
+        plateCorrectedAt: cctvEvents.plateCorrectedAt,
+        plateCorrectionNote: cctvEvents.plateCorrectionNote,
         evidenceReference: cctvEvents.evidenceReference,
         vehicleImageRef: cctvEvents.vehicleImageRef,
         plateImageRef: cctvEvents.plateImageRef,
@@ -314,8 +325,9 @@ cctvEventsRouter.get('/:id/evidence/:kind', async (req: AuthRequest, res) => {
 
     const event = rows[0];
     if (!event) return res.status(404).json({ error: 'Event not found.' });
+    const globalScope = req.effectiveRole === 'super_admin' || req.profile?.role === 'super_admin';
     const locationIds = managerLocationIds(req);
-    if (!locationIds.includes(event.locationId)) {
+    if (!globalScope && !locationIds.includes(event.locationId)) {
       return res.status(403).json({ error: 'Access denied for unassigned parking facility.' });
     }
 
@@ -397,7 +409,11 @@ cctvEventsRouter.patch('/:id/plate', async (req: AuthRequest, res) => {
 
   try {
     const rows = await db
-      .select({ locationId: cctvEvents.locationId, plateText: cctvEvents.plateText })
+      .select({
+        locationId: cctvEvents.locationId,
+        plateText: cctvEvents.plateText,
+        originalPlateNumber: cctvEvents.originalPlateNumber,
+      })
       .from(cctvEvents)
       .where(eq(cctvEvents.id, eventId))
       .limit(1);
@@ -408,6 +424,7 @@ cctvEventsRouter.patch('/:id/plate', async (req: AuthRequest, res) => {
       return res.status(403).json({ error: 'Access denied for unassigned parking facility.' });
     }
 
+    const previousPlate = String(rows[0].plateText ?? '');
     const updated = await db
       .update(cctvEvents)
       .set({
@@ -415,6 +432,15 @@ cctvEventsRouter.patch('/:id/plate', async (req: AuthRequest, res) => {
         reviewStatus: 'confirmed',
         reviewedByProfileId: req.profile?.id ?? null,
         reviewNotes: `Plate corrected by manager (was ${rows[0].plateText || 'empty'})`,
+        originalPlateNumber:
+          rows[0].originalPlateNumber || previousPlate === validation.normalized
+            ? rows[0].originalPlateNumber ?? null
+            : previousPlate,
+        ocrReviewStatus: 'corrected',
+        plateCorrectedBy: req.profile?.id ?? null,
+        plateCorrectedByName: req.profile?.fullName || req.profile?.email || '',
+        plateCorrectedAt: new Date(),
+        plateCorrectionNote: 'Corrected from AI & CCTV Monitoring',
       })
       .where(eq(cctvEvents.id, eventId))
       .returning();
@@ -427,8 +453,11 @@ cctvEventsRouter.patch('/:id/plate', async (req: AuthRequest, res) => {
   }
 });
 
-/** POST /api/cctv-events/bulk-delete — delete many detections in the manager's facilities. */
+/** POST /api/cctv-events/bulk-delete — delete many detections in the caller's authorized facilities. Admin / Super Admin only. */
 cctvEventsRouter.post('/bulk-delete', async (req: AuthRequest, res) => {
+  if (!canDeleteDetections(req)) {
+    return res.status(403).json({ error: 'Only administrators can delete vehicle logs.' });
+  }
   const rawIds: unknown[] = Array.isArray(req.body?.ids) ? req.body.ids : [];
   const ids: number[] = [];
   for (const value of rawIds) {
@@ -443,8 +472,9 @@ cctvEventsRouter.post('/bulk-delete', async (req: AuthRequest, res) => {
   }
 
   try {
+    const globalScope = req.effectiveRole === 'super_admin' || req.profile?.role === 'super_admin';
     const locationIds = managerLocationIds(req);
-    if (locationIds.length === 0) {
+    if (!globalScope && locationIds.length === 0) {
       return res.status(403).json({ error: 'Access denied for unassigned parking facility.' });
     }
 
@@ -453,20 +483,28 @@ cctvEventsRouter.post('/bulk-delete', async (req: AuthRequest, res) => {
       .from(cctvEvents)
       .where(inArray(cctvEvents.id, ids));
     const allowed = rows
-      .filter((row) => locationIds.includes(row.locationId))
+      .filter((row) => globalScope || locationIds.includes(row.locationId))
       .map((row) => row.id);
     if (allowed.length === 0) {
       return res.status(403).json({ error: 'Access denied for the selected detections.' });
     }
 
+    const deleteWhere = globalScope
+      ? inArray(cctvEvents.id, allowed)
+      : and(inArray(cctvEvents.id, allowed), inArray(cctvEvents.locationId, locationIds));
     const deleted = await db
       .delete(cctvEvents)
-      .where(and(inArray(cctvEvents.id, allowed), inArray(cctvEvents.locationId, locationIds)))
-      .returning({ id: cctvEvents.id });
+      .where(deleteWhere)
+      .returning({ id: cctvEvents.id, cropImagePath: cctvEvents.cropImagePath });
+
+    const cropPaths = deleted
+      .map((row) => String(row.cropImagePath ?? '').trim())
+      .filter((path) => path.length > 0);
+    await deleteCropObjects(cropPaths);
 
     const deletedIds = deleted.map((row) => row.id);
     const deniedIds = ids.filter((id) => !deletedIds.includes(id));
-    res.json({ ok: true, deletedIds, deniedIds });
+    res.json({ ok: true, deletedIds, deniedIds, deletedCropPaths: cropPaths });
   } catch (error) {
     const mapped = mapDatabaseError(error, 'Failed to delete the detections.');
     console.error('[CCTV Events API] Bulk delete failed:', mapped.pgCode || mapped.message);
@@ -474,12 +512,21 @@ cctvEventsRouter.post('/bulk-delete', async (req: AuthRequest, res) => {
   }
 });
 
-/** DELETE /api/cctv-events/:id — remove one plate detection in the manager's assigned facility. */
+/** DELETE /api/cctv-events/:id — remove one plate detection in the caller's authorized facility. Admin / Super Admin only. */
 cctvEventsRouter.delete('/:id', async (req: AuthRequest, res) => {
+  if (!canDeleteDetections(req)) {
+    return res.status(403).json({ error: 'Only administrators can delete vehicle logs.' });
+  }
   const eventId = parseId(req.params.id);
   if (!eventId) return res.status(400).json({ error: 'Invalid event ID.' });
 
   try {
+    const globalScope = req.effectiveRole === 'super_admin' || req.profile?.role === 'super_admin';
+    const locationIds = managerLocationIds(req);
+    if (!globalScope && locationIds.length === 0) {
+      return res.status(403).json({ error: 'Access denied for unassigned parking facility.' });
+    }
+
     const rows = await db
       .select({ locationId: cctvEvents.locationId })
       .from(cctvEvents)
@@ -487,18 +534,25 @@ cctvEventsRouter.delete('/:id', async (req: AuthRequest, res) => {
       .limit(1);
     if (rows.length === 0) return res.status(404).json({ error: 'Detection not found.' });
 
-    const locationIds = managerLocationIds(req);
-    if (!locationIds.includes(rows[0].locationId)) {
+    if (!globalScope && !locationIds.includes(rows[0].locationId)) {
       return res.status(403).json({ error: 'Access denied for unassigned parking facility.' });
     }
 
+    const deleteWhere = globalScope
+      ? eq(cctvEvents.id, eventId)
+      : and(eq(cctvEvents.id, eventId), inArray(cctvEvents.locationId, locationIds));
     const deleted = await db
       .delete(cctvEvents)
-      .where(eq(cctvEvents.id, eventId))
-      .returning({ id: cctvEvents.id });
+      .where(deleteWhere)
+      .returning({ id: cctvEvents.id, cropImagePath: cctvEvents.cropImagePath });
     if (deleted.length === 0) return res.status(404).json({ error: 'Detection not found.' });
 
-    res.json({ ok: true, id: eventId });
+    const cropPaths = deleted
+      .map((row) => String(row.cropImagePath ?? '').trim())
+      .filter((path) => path.length > 0);
+    await deleteCropObjects(cropPaths);
+
+    res.json({ ok: true, id: eventId, deletedCropPaths: cropPaths });
   } catch (error) {
     const mapped = mapDatabaseError(error, 'Failed to delete the detection.');
     console.error('[CCTV Events API] Delete failed:', mapped.pgCode || mapped.message);

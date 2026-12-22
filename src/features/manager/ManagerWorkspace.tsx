@@ -1,5 +1,5 @@
 import React, { startTransition, useCallback, useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Bar,
   BarChart,
@@ -13,6 +13,7 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
+  BookOpen,
   Building2,
   Camera,
   Check,
@@ -41,10 +42,15 @@ import {
 import { ApiError, apiRequest, getAuthHeaders } from '../../services/api';
 import { supabase } from '../../lib/supabase';
 import { PlateBadge } from '../../components/PlateBadge';
+import { RollingNumber } from '../../components/RollingNumber';
+import { LaserScanPlate, useLaserScanTracking } from '../../components/LaserScanReveal';
+import { OcrPlateResolve } from '../../components/OcrPlateResolve';
 import { useToast } from '../../components/Toast';
 import { DashboardSkeleton } from '../../components/ui/SlotixUI';
+import { RadarEmptyState } from '../../components/RadarEmptyState';
 import { HoldToDelete } from '../../components/HoldToDelete';
 import { MorphActionButton } from '../../components/MorphActionButton';
+import { RefreshParkingLane, useRefreshAnimation } from '../../components/RefreshParkingLane';
 import { PlateFilterBar } from '../../components/PlateFilterBar';
 import { VehicleLogExportButton } from '../../components/VehicleLogExportButton';
 import {
@@ -65,8 +71,10 @@ import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { useAuth } from '../../context/AuthContext';
 import { CameraRecord, CctvEventRecord, LocationSummary, ParkingSlot, ParkingZone } from '../../types/slotix';
 import { formatRelativeTime } from '../../utils/format';
-import { ManagerFeedbackPanel, ManagerTimePanel } from './ManagerOpsPanels';
+import { ManagerFeedbackPanel } from './ManagerOpsPanels';
+import { ManagerTimePanel } from './TimeMonitoringPanel';
 import { ManagerSettingsPanel } from './ManagerSettingsPanel';
+import { VehicleLogbookPanel } from '../logbook/VehicleLogbookPanel';
 import {
   DEMO_MANAGER_ANALYTICS,
   DEMO_MANAGER_CAMERAS,
@@ -84,7 +92,7 @@ import {
   ManagerOverstayRow,
 } from '../dashboards/ManagerDashboardPanels';
 
-export type ManagerSection = 'dashboard' | 'cctv' | 'time' | 'feedback' | 'settings';
+export type ManagerSection = 'dashboard' | 'cctv' | 'time' | 'logbook' | 'feedback' | 'settings';
 
 interface ManagerDashboardResponse {
   locations: LocationSummary[];
@@ -437,6 +445,33 @@ function CameraStatusPill({
   );
 }
 
+/** 3-bar live telemetry pulse for active cameras; flat muted line otherwise. */
+function CameraTelemetryPulse({
+  cam,
+  worker,
+  workerInfo,
+}: {
+  cam: { enabled: boolean };
+  worker?: WorkerCameraStatus;
+  workerInfo?: WorkerInfo | null;
+}) {
+  const live = cameraConnectionState(cam, worker, workerInfo).tone === 'live';
+  if (live) {
+    return (
+      <span className="rtsp-heartbeat" aria-hidden="true">
+        <span className="rtsp-heartbeat__bar" />
+        <span className="rtsp-heartbeat__bar" />
+        <span className="rtsp-heartbeat__bar" />
+      </span>
+    );
+  }
+  return (
+    <span className="rtsp-heartbeat rtsp-heartbeat--off" aria-hidden="true">
+      <span className="rtsp-heartbeat__line" />
+    </span>
+  );
+}
+
 export function ManagerWorkspace({
   activeSection = 'dashboard',
   onDataMutated,
@@ -452,7 +487,9 @@ export function ManagerWorkspace({
     setEnabled: setDemoEnabled,
   } = useDemoSimulation();
   const section: ManagerSection = activeSection;
-  const { assignedLocations: authAssignedLocations } = useAuth();
+  const { assignedLocations: authAssignedLocations, effectiveRole } = useAuth();
+  const canDeleteDetections =
+    effectiveRole === 'super_admin' || effectiveRole === 'admin';
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
@@ -521,6 +558,10 @@ export function ManagerWorkspace({
   const [workerInfo, setWorkerInfo] = useState<WorkerInfo | null>(null);
   const [cameraEvents, setCameraEvents] = useState<CctvEventRecord[]>([]);
   const [cameraTotal, setCameraTotal] = useState(0);
+  // Context keys whose detection snapshot has finished loading. Laser-scan
+  // tracking waits for a matching key, so old rows never scan as new.
+  const [cctvReadyKey, setCctvReadyKey] = useState('');
+  const [cameraReadyKey, setCameraReadyKey] = useState('');
   const [editingEventId, setEditingEventId] = useState<number | null>(null);
   const [plateDraft, setPlateDraft] = useState('');
   // Search + From/To date-time filters for plate detection logs (Manager + Admin).
@@ -745,6 +786,22 @@ export function ManagerWorkspace({
     [cameraEvents, plateClientBounds]
   );
 
+  // Laser-scan entrance for brand-new detections only. The first loaded snapshot
+  // of each context seeds the baseline silently; rows that arrive later inside
+  // either list get the laser scan, including pending rows under Needs Review.
+  const cctvContextKey = `${selectedLocId ?? ''}|${plateApiParams}|${demoMode ? 'demo' : 'live'}`;
+  const cameraContextKey = `${selectedCameraId ?? ''}|${plateApiParams}|${demoMode ? 'demo' : 'live'}`;
+  const freshDetectionIds = useLaserScanTracking({
+    events: cctvEvents,
+    contextKey: cctvContextKey,
+    loading: loading || cctvReadyKey !== cctvContextKey,
+  });
+  const freshCameraDetectionIds = useLaserScanTracking({
+    events: cameraEvents,
+    contextKey: cameraContextKey,
+    loading: cameraReadyKey !== cameraContextKey,
+  });
+
   // Live time-lapse ticker for visible detection rows.
   useEffect(() => {
     if (section !== 'cctv' && section !== 'dashboard') return;
@@ -754,28 +811,39 @@ export function ManagerWorkspace({
 
   // Load camera events when a camera is selected or filters change.
   useEffect(() => {
-    if (selectedCameraId) {
-      const filterPart = plateApiParams ? `&${plateApiParams}` : '';
-      void apiRequest<{ events: CctvEventRecord[]; total?: number }>(
-        `/api/cctv-events?cameraId=${selectedCameraId}&limit=100${filterPart}`
-      )
-        .then((res) => {
-          setCameraEvents(res.events);
-          setCameraTotal(res.total ?? res.events.length);
-        })
-        .catch(() => {
-          setCameraEvents([]);
-          setCameraTotal(0);
-        });
-    } else {
+    const requestKey = cameraContextKey;
+    if (!selectedCameraId) {
       setCameraEvents([]);
       setCameraTotal(0);
+      setCameraReadyKey(requestKey);
+      return;
     }
-  }, [selectedCameraId, plateApiParams]);
+    let cancelled = false;
+    const filterPart = plateApiParams ? `&${plateApiParams}` : '';
+    void apiRequest<{ events: CctvEventRecord[]; total?: number }>(
+      `/api/cctv-events?cameraId=${selectedCameraId}&limit=100${filterPart}`
+    )
+      .then((res) => {
+        if (cancelled) return;
+        setCameraEvents(res.events);
+        setCameraTotal(res.total ?? res.events.length);
+        setCameraReadyKey(requestKey);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setCameraEvents([]);
+        setCameraTotal(0);
+        setCameraReadyKey(requestKey);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCameraId, plateApiParams, cameraContextKey]);
 
   // Query backend with q/from/to/locationId when filters change (Manager + Admin scoped).
   useEffect(() => {
     if (demoMode || section !== 'cctv') return;
+    const requestKey = cctvContextKey;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       const params = new URLSearchParams();
@@ -793,15 +861,19 @@ export function ManagerWorkspace({
           startTransition(() => {
             setCctvEvents(res.events);
             setCctvTotal(res.total ?? res.events.length);
+            setCctvReadyKey(requestKey);
           });
         })
-        .catch(() => undefined);
+        .catch(() => {
+          if (cancelled) return;
+          setCctvReadyKey(requestKey);
+        });
     }, 200);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [demoMode, section, selectedLocId, plateApiParams]);
+  }, [demoMode, section, selectedLocId, plateApiParams, cctvContextKey]);
 
   // True while at least one assigned camera is enabled for scanning, or the
   // ANPR worker reports a live stream. Used to start the live plate poll.
@@ -932,6 +1004,7 @@ export function ManagerWorkspace({
   };
 
   const handleDeleteEvent = async (ev: CctvEventRecord) => {
+    if (!canDeleteDetections) return;
     const key = `delete-event-${ev.id}`;
     const previousCctv = cctvEvents;
     const previousCamera = cameraEvents;
@@ -961,6 +1034,12 @@ export function ManagerWorkspace({
         }
       }
       notify('Plate detection deleted.', 'success');
+      window.dispatchEvent(new CustomEvent('slotix:telemetry-sync'));
+      window.dispatchEvent(
+        new CustomEvent('slotix:cctv-events-changed', {
+          detail: { source: 'manager', deletedIds: [ev.id] },
+        })
+      );
     } catch (err) {
       setCctvEvents(previousCctv);
       setCameraEvents(previousCamera);
@@ -973,6 +1052,7 @@ export function ManagerWorkspace({
   };
 
   const handleBulkDeleteEvents = async (ids: number[], scopeLabel: string) => {
+    if (!canDeleteDetections) return;
     const uniqueIds = Array.from(new Set(ids));
     if (uniqueIds.length === 0) return;
     const idSet = new Set(uniqueIds);
@@ -1013,6 +1093,13 @@ export function ManagerWorkspace({
         }
       }
       const denied = res?.deniedIds?.length ?? 0;
+      const syncedIds = res?.deletedIds ?? uniqueIds;
+      window.dispatchEvent(new CustomEvent('slotix:telemetry-sync'));
+      window.dispatchEvent(
+        new CustomEvent('slotix:cctv-events-changed', {
+          detail: { source: 'manager', deletedIds: syncedIds },
+        })
+      );
       if (denied > 0) {
         notify(
           `${uniqueIds.length - denied} detection(s) deleted; ${denied} skipped (no access or already removed).`,
@@ -1034,6 +1121,31 @@ export function ManagerWorkspace({
       setBusyKey(null);
     }
   };
+
+  // Keep AI & CCTV detection lists in sync when records are deleted in Vehicle Logbook.
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ source?: string; deletedIds?: number[] }>).detail;
+      if (!detail || detail.source === 'manager' || !Array.isArray(detail.deletedIds) || detail.deletedIds.length === 0) {
+        return;
+      }
+      const deletedSet = new Set(detail.deletedIds);
+      setCctvEvents((prev) => {
+        const next = prev.filter((row) => !deletedSet.has(row.id));
+        const removed = prev.length - next.length;
+        if (removed > 0) setCctvTotal((total) => Math.max(0, total - removed));
+        return next;
+      });
+      setCameraEvents((prev) => {
+        const next = prev.filter((row) => !deletedSet.has(row.id));
+        const removed = prev.length - next.length;
+        if (removed > 0) setCameraTotal((total) => Math.max(0, total - removed));
+        return next;
+      });
+    };
+    window.addEventListener('slotix:cctv-events-changed', handler);
+    return () => window.removeEventListener('slotix:cctv-events-changed', handler);
+  }, []);
 
   /** Stops or resumes both the browser preview and the worker scan for a camera. */
   const handleSetCameraPaused = async (cameraId: number, paused: boolean) => {
@@ -1325,10 +1437,28 @@ export function ManagerWorkspace({
     }
   };
 
+  const refreshLane = useRefreshAnimation();
+  const reducedMotion = useReducedMotion();
+  // Shared delete-row collapse used by every detection list.
+  const collapseExit = reducedMotion
+    ? { opacity: 0 }
+    : {
+        opacity: 0,
+        x: 12,
+        height: 0,
+        paddingTop: 0,
+        paddingBottom: 0,
+        overflow: 'hidden' as const,
+      };
+  const collapseTransition = reducedMotion
+    ? { duration: 0 }
+    : { duration: 0.24, ease: [0.42, 0, 0.58, 1] as [number, number, number, number] };
+
   const sectionMeta: Record<ManagerSection, { label: string; icon: React.ComponentType<{ className?: string }> }> = {
     dashboard: { label: 'Location Dashboard', icon: LayoutDashboard },
     cctv: { label: 'AI & CCTV Monitoring', icon: Camera },
     time: { label: 'Time Monitoring', icon: AlertTriangle },
+    logbook: { label: 'Vehicle Logbook', icon: BookOpen },
     feedback: { label: 'Reports & Feedback', icon: LifeBuoy },
     settings: { label: 'Settings & Profile', icon: Wrench },
   };
@@ -1378,32 +1508,36 @@ export function ManagerWorkspace({
   const roiEvents = selectedCameraId ? filteredCameraEvents : filteredCctvEvents;
 
   // Demo reads lead the ROI strip so a rehearsal never shows an empty feed.
-  const roiDetections: RoiDetection[] = [
-    ...demoDetections.map<RoiDetection>((row) => ({
-      id: row.id,
-      plateText: row.plateText,
-      confidence: row.confidence,
-      timestamp: row.timestamp,
-      cameraName: row.cameraName,
-      cropEventId: null,
-    })),
-    ...roiEvents
-      .filter((event) => Boolean(event.plateText))
-      .slice(0, 12)
-      .map<RoiDetection>((event) => ({
-        id: `event-${event.id}`,
-        plateText: event.plateText ?? '',
-        confidence: event.confidence ?? 0,
-        timestamp: event.eventTimestamp,
-        cameraName: event.cameraName ?? event.sourceCameraId,
-        cropEventId: event.id,
+  const roiDetections: RoiDetection[] = React.useMemo(
+    () => [
+      ...demoDetections.map<RoiDetection>((row) => ({
+        id: row.id,
+        plateText: row.plateText,
+        confidence: row.confidence,
+        timestamp: row.timestamp,
+        cameraName: row.cameraName,
+        cropEventId: null,
       })),
-  ];
+      ...roiEvents
+        .filter((event) => Boolean(event.plateText))
+        .slice(0, 12)
+        .map<RoiDetection>((event) => ({
+          id: `event-${event.id}`,
+          plateText: event.plateText ?? '',
+          confidence: event.confidence ?? 0,
+          timestamp: event.eventTimestamp,
+          cameraName: event.cameraName ?? event.sourceCameraId,
+          cropEventId: event.id,
+        })),
+    ],
+    [demoDetections, roiEvents]
+  );
 
   return (
     <div className="flex-1 flex flex-col min-h-[calc(100vh-57px)] bg-transparent">
       {/* Main Panel */}
       <main className="flex-1 w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        <div>
         <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2.5">
@@ -1431,10 +1565,15 @@ export function ManagerWorkspace({
               label="Refresh"
               actionIcon={Check}
               loadingIcon={<RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />}
-              onAction={() => loadDashboardAndAll()}
+              loading={refreshLane.isRefreshing}
+              onClick={() => void refreshLane.run(() => loadDashboardAndAll())}
               className="rounded-lg px-3 py-2"
             />
           )}
+        </div>
+        <RefreshParkingLane
+          isRefreshing={refreshLane.isRefreshing && !['time', 'feedback', 'settings'].includes(section)}
+        />
         </div>
 
         {/* Each tab slides up on switch; the header stays mounted for instant clicks. */}
@@ -1475,19 +1614,27 @@ export function ManagerWorkspace({
               <div className="rounded-xl border border-[#262932] bg-[#13151b] px-4 py-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
                 <div className="flex items-center gap-1.5">
                   <span className="text-[#94a3b8]">Total Slots</span>
-                  <span className="font-mono font-bold text-white">{slotCapacity.totalCapacity}</span>
+                  <span className="font-mono font-bold text-white">
+                    <RollingNumber value={slotCapacity.totalCapacity} />
+                  </span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className="text-[#94a3b8]">Occupied</span>
-                  <span className="font-mono font-bold text-[#f28c6b]">{slotCapacity.occupied}</span>
+                  <span className="font-mono font-bold text-[#f28c6b]">
+                    <RollingNumber value={slotCapacity.occupied} />
+                  </span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className="text-[#94a3b8]">Remaining</span>
-                  <span className="font-mono font-bold text-emerald-300">{slotCapacity.remaining}</span>
+                  <span className="font-mono font-bold text-emerald-300">
+                    <RollingNumber value={slotCapacity.remaining} />
+                  </span>
                 </div>
                 {slotCapacity.full && (
-                  <span className="rounded border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rose-300">
-                    FULL
+                  <span className="slotix-full-pulse inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rose-300">
+                    <span aria-hidden="true" className="slotix-full-pulse__ring" />
+                    <span aria-hidden="true" className="slotix-full-pulse__dot" />
+                    <span className="relative">FULL</span>
                   </span>
                 )}
               </div>
@@ -1792,6 +1939,11 @@ export function ManagerWorkspace({
                                 worker={workerCameras[cam.id]}
                                 workerInfo={workerInfo}
                               />
+                              <CameraTelemetryPulse
+                                cam={cam}
+                                worker={workerCameras[cam.id]}
+                                workerInfo={workerInfo}
+                              />
                               {(() => {
                                 const lastPlate = latestPlateByCamera.get(cam.id);
                                 if (!lastPlate) return null;
@@ -2092,7 +2244,10 @@ export function ManagerWorkspace({
                       />
 
                       {/* ROI crops sit directly under the optical viewport. */}
-                      <RoiPlateStrip detections={roiDetections} />
+                      <RoiPlateStrip
+                        detections={roiDetections}
+                        scanContextKey={`${selectedCameraId ?? 'all'}|${plateApiParams}|${demoMode ? 'demo' : 'live'}`}
+                      />
 
                       <div className="text-[11px] text-[#94a3b8] space-y-1">
                         <div className="flex justify-between">
@@ -2115,11 +2270,18 @@ export function ManagerWorkspace({
                         )}
                         <div className="flex justify-between items-center gap-2">
                           <span>Connection</span>
-                          <CameraStatusPill
-                            cam={selectedCamera}
-                            worker={workerCameras[selectedCamera.id]}
-                            workerInfo={workerInfo}
-                          />
+                          <span className="inline-flex items-center gap-1.5">
+                            <CameraStatusPill
+                              cam={selectedCamera}
+                              worker={workerCameras[selectedCamera.id]}
+                              workerInfo={workerInfo}
+                            />
+                            <CameraTelemetryPulse
+                              cam={selectedCamera}
+                              worker={workerCameras[selectedCamera.id]}
+                              workerInfo={workerInfo}
+                            />
+                          </span>
                         </div>
                         {(() => {
                           const state = cameraConnectionState(
@@ -2230,7 +2392,7 @@ export function ManagerWorkspace({
                         </span>
                       </div>
 
-                      {filteredCameraEvents.length > 0 && (
+                      {canDeleteDetections && filteredCameraEvents.length > 0 && (
                         <PlateBulkDeleteControl
                           rows={filteredCameraEvents}
                           busy={busyKey === 'bulk-delete-events'}
@@ -2240,30 +2402,50 @@ export function ManagerWorkspace({
                       )}
 
                       {filteredCameraEvents.length === 0 ? (
-                        <div className="p-6 text-center text-xs text-[#94a3b8]">
-                          {cameraEvents.length === 0
-                            ? 'No plate detections yet. Scanning will capture plates automatically.'
-                            : 'No detections match the current search or date range.'}
+                        <div className="p-3">
+                          <RadarEmptyState
+                            tone={cameraEvents.length === 0 ? 'copper' : 'emerald'}
+                            title={
+                              cameraEvents.length === 0
+                                ? 'All clear — zero detections for this camera'
+                                : 'All clear — no detections match these filters'
+                            }
+                            subtitle={
+                              cameraEvents.length === 0
+                                ? 'Plate reads appear automatically once scanning is active.'
+                                : 'Try a wider date range or clear the search.'
+                            }
+                          />
                         </div>
                       ) : (
                         <div className="divide-y divide-[#262932]/80 max-h-[300px] overflow-y-auto">
+                          <AnimatePresence initial={false}>
                           {filteredCameraEvents.map((ev) => {
                             const warnings = plateWarnings(ev);
                             const improper = warnings.length > 0;
                             const isEditing = editingEventId === ev.id;
+                            const isFresh = freshCameraDetectionIds.has(String(ev.id));
                             return (
-                              <div key={ev.id} className="p-3 space-y-2">
+                              <motion.div
+                                key={ev.id}
+                                exit={collapseExit}
+                                transition={collapseTransition}
+                                className={`p-3 space-y-2${isFresh ? ' scan-row-fresh' : ''}`}
+                              >
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="flex items-center gap-2 min-w-0">
                                     {(() => {
                                       const dir = eventDirectionLabel(ev.eventType);
+                                      const pulseBadge = isFresh && (dir.label === 'ENTRY' || dir.label === 'EXIT');
                                       return (
-                                        <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${dir.className}`}>
+                                        <span className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[9px] font-bold ${dir.className}${pulseBadge ? ' scan-badge-pulse' : ''}`}>
                                           {dir.label}
                                         </span>
                                       );
                                     })()}
-                                    <span className="font-mono font-bold text-white text-sm">{ev.plateText || '—'}</span>
+                                    <LaserScanPlate active={isFresh} className="font-mono font-bold text-white text-sm">
+                                      <OcrPlateResolve plate={ev.plateText || '—'} isNew={isFresh} eventId={ev.id} />
+                                    </LaserScanPlate>
                                     {improper && (
                                       <span className="text-xs text-amber-400" title={warnings.join(' ')}>
                                         ⚠️
@@ -2278,15 +2460,17 @@ export function ManagerWorkspace({
                                     </span>
                                   </div>
                                   <div className="flex items-center gap-1.5 shrink-0">
-                                    <HoldToDelete
-                                      onConfirm={() => void handleDeleteEvent(ev)}
-                                      busy={busyKey === `delete-event-${ev.id}`}
-                                      title="Delete this plate detection"
-                                      aria-label={`Hold to delete plate detection ${ev.plateText || ''}`}
-                                      className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 cursor-pointer disabled:opacity-50"
-                                    >
-                                      <Trash2 className="w-3 h-3" />
-                                    </HoldToDelete>
+                                    {canDeleteDetections && (
+                                      <HoldToDelete
+                                        onConfirm={() => void handleDeleteEvent(ev)}
+                                        busy={busyKey === `delete-event-${ev.id}`}
+                                        title="Delete this plate detection"
+                                        aria-label={`Hold to delete plate detection ${ev.plateText || ''}`}
+                                        className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 cursor-pointer disabled:opacity-50"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                      </HoldToDelete>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -2365,15 +2549,20 @@ export function ManagerWorkspace({
                                     {(ev.confidence * 100).toFixed(1)}% · {ev.reviewStatus}
                                   </span>
                                 </div>
-                              </div>
+                              </motion.div>
                             );
                           })}
+                          </AnimatePresence>
                         </div>
                       )}
                     </div>
                   </div>
                 ) : (
-                  <div className="rounded-xl bg-[#13151b] border border-[#262932] p-8 text-center text-xs text-[#94a3b8]">
+                  <div className="relative overflow-hidden rounded-xl bg-[#13151b] border border-[#262932] p-8 text-center text-xs text-[#94a3b8]">
+                    <span className="obs-reticle obs-reticle--tl" aria-hidden="true" />
+                    <span className="obs-reticle obs-reticle--tr" aria-hidden="true" />
+                    <span className="obs-reticle obs-reticle--bl" aria-hidden="true" />
+                    <span className="obs-reticle obs-reticle--br" aria-hidden="true" />
                     <Camera className="w-8 h-8 text-[#2e323c] mx-auto mb-3" />
                     Select a camera to view details and recent plate detections
                   </div>
@@ -2399,9 +2588,11 @@ export function ManagerWorkspace({
               }
             />
             {cctvEvents.length > 0 && filteredCctvEvents.length === 0 && (
-              <div className="rounded-xl bg-[#13151b] border border-[#262932] p-6 text-center text-xs text-[#94a3b8]">
-                No detections match the current search or date range.
-              </div>
+              <RadarEmptyState
+                tone="emerald"
+                title="All clear — no detections match these filters"
+                subtitle="Try a wider date range or clear the search."
+              />
             )}
             {cctvEvents.length > 0 && filteredCctvEvents.length > 0 && (
               <>
@@ -2417,34 +2608,50 @@ export function ManagerWorkspace({
                       {cleanEvents.length} clean · {cctvTotal || cctvEvents.length} total
                     </span>
                   </div>
-                  <PlateBulkDeleteControl
-                    rows={cleanEvents}
-                    busy={busyKey === 'bulk-delete-events'}
-                    scopeLabel="accurate detections"
-                    onDeleteIds={(ids, scope) => void handleBulkDeleteEvents(ids, scope)}
-                  />
+                  {canDeleteDetections && (
+                    <PlateBulkDeleteControl
+                      rows={cleanEvents}
+                      busy={busyKey === 'bulk-delete-events'}
+                      scopeLabel="accurate detections"
+                      onDeleteIds={(ids, scope) => void handleBulkDeleteEvents(ids, scope)}
+                    />
+                  )}
                   {cleanEvents.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-[#94a3b8]">
-                      No accurate plates yet. Improper or half reads are grouped under Needs Review below.
+                    <div className="p-3">
+                      <RadarEmptyState
+                        tone="copper"
+                        title="All clear — zero accurate plates yet"
+                        subtitle="Improper or half reads are grouped under Needs Review below."
+                      />
                     </div>
                   ) : (
                     <div className="divide-y divide-[#262932]/80 max-h-[240px] overflow-y-auto">
+                      <AnimatePresence initial={false}>
                       {cleanEvents.map((ev) => {
                         const warnings = plateWarnings(ev);
                         const isEditing = editingEventId === ev.id;
+                        const isFresh = freshDetectionIds.has(String(ev.id));
                         return (
-                          <div key={ev.id} className="p-3 space-y-2">
+                          <motion.div
+                            key={ev.id}
+                            exit={collapseExit}
+                            transition={collapseTransition}
+                            className={`p-3 space-y-2${isFresh ? ' scan-row-fresh' : ''}`}
+                          >
                             <div className="flex items-center justify-between gap-3">
                               <div className="flex items-center gap-2 min-w-0">
                                 {(() => {
                                   const dir = eventDirectionLabel(ev.eventType);
+                                  const pulseBadge = isFresh && (dir.label === 'ENTRY' || dir.label === 'EXIT');
                                   return (
-                                    <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${dir.className}`}>
+                                    <span className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[9px] font-bold ${dir.className}${pulseBadge ? ' scan-badge-pulse' : ''}`}>
                                       {dir.label}
                                     </span>
                                   );
                                 })()}
-                                <span className="font-mono font-bold text-white">{ev.plateText || '—'}</span>
+                                <LaserScanPlate active={isFresh} className="font-mono font-bold text-white">
+                                  <OcrPlateResolve plate={ev.plateText || '—'} isNew={isFresh} eventId={ev.id} />
+                                </LaserScanPlate>
                                 <span className="text-[10px] font-medium text-[#f28c6b]">
                                   {(ev.confidence * 100).toFixed(0)}%
                                 </span>
@@ -2452,15 +2659,17 @@ export function ManagerWorkspace({
                                 <span className="text-[10px] text-[#64748b]">{ev.sourceCameraId}</span>
                               </div>
                               <div className="flex items-center gap-2 shrink-0">
-                                <HoldToDelete
-                                  onConfirm={() => void handleDeleteEvent(ev)}
-                                  busy={busyKey === `delete-event-${ev.id}`}
-                                  title="Delete this plate detection"
-                                  aria-label={`Hold to delete plate detection ${ev.plateText || ''}`}
-                                  className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 cursor-pointer disabled:opacity-50"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                </HoldToDelete>
+                                {canDeleteDetections && (
+                                  <HoldToDelete
+                                    onConfirm={() => void handleDeleteEvent(ev)}
+                                    busy={busyKey === `delete-event-${ev.id}`}
+                                    title="Delete this plate detection"
+                                    aria-label={`Hold to delete plate detection ${ev.plateText || ''}`}
+                                    className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </HoldToDelete>
+                                )}
                                 <span className="text-[10px] font-medium capitalize whitespace-nowrap text-[#f28c6b]">
                                   {ev.reviewStatus}
                                 </span>
@@ -2543,9 +2752,10 @@ export function ManagerWorkspace({
                                 </div>
                               </div>
                             )}
-                          </div>
+                          </motion.div>
                         );
                       })}
+                      </AnimatePresence>
                     </div>
                   )}
                 </div>
@@ -2560,34 +2770,46 @@ export function ManagerWorkspace({
                     </div>
                     <span className="text-[#94a3b8] font-mono">{reviewEvents.length} to review</span>
                   </div>
-                  <PlateBulkDeleteControl
-                    rows={reviewEvents}
-                    busy={busyKey === 'bulk-delete-events'}
-                    scopeLabel="review detections"
-                    onDeleteIds={(ids, scope) => void handleBulkDeleteEvents(ids, scope)}
-                  />
+                  {canDeleteDetections && (
+                    <PlateBulkDeleteControl
+                      rows={reviewEvents}
+                      busy={busyKey === 'bulk-delete-events'}
+                      scopeLabel="review detections"
+                      onDeleteIds={(ids, scope) => void handleBulkDeleteEvents(ids, scope)}
+                    />
+                  )}
                   {reviewEvents.length === 0 ? (
                     <div className="p-5 text-center text-xs text-[#94a3b8]">
                       No improper or half plates. Every recent detection is a clean, accurate plate.
                     </div>
                   ) : (
                     <div className="divide-y divide-[#262932]/80 max-h-[300px] overflow-y-auto">
+                      <AnimatePresence initial={false}>
                       {reviewEvents.map((ev) => {
                         const warnings = plateWarnings(ev);
                         const isEditing = editingEventId === ev.id;
+                        const isFresh = freshDetectionIds.has(String(ev.id));
                         return (
-                          <div key={ev.id} className="p-3 space-y-2">
+                          <motion.div
+                            key={ev.id}
+                            exit={collapseExit}
+                            transition={collapseTransition}
+                            className={`p-3 space-y-2${isFresh ? ' scan-row-fresh' : ''}`}
+                          >
                             <div className="flex items-center justify-between gap-3">
                               <div className="flex items-center gap-2 min-w-0">
                                 {(() => {
                                   const dir = eventDirectionLabel(ev.eventType);
+                                  const pulseBadge = isFresh && (dir.label === 'ENTRY' || dir.label === 'EXIT');
                                   return (
-                                    <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${dir.className}`}>
+                                    <span className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[9px] font-bold ${dir.className}${pulseBadge ? ' scan-badge-pulse' : ''}`}>
                                       {dir.label}
                                     </span>
                                   );
                                 })()}
-                                <span className="font-mono font-bold text-white">{ev.plateText || '—'}</span>
+                                <LaserScanPlate active={isFresh} className="font-mono font-bold text-white">
+                                  <OcrPlateResolve plate={ev.plateText || '—'} isNew={isFresh} eventId={ev.id} />
+                                </LaserScanPlate>
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -2612,15 +2834,17 @@ export function ManagerWorkspace({
                                 <span className="text-[10px] text-[#64748b]">{ev.sourceCameraId}</span>
                               </div>
                               <div className="flex items-center gap-2 shrink-0">
-                                <HoldToDelete
-                                  onConfirm={() => void handleDeleteEvent(ev)}
-                                  busy={busyKey === `delete-event-${ev.id}`}
-                                  title="Delete this plate detection"
-                                  aria-label={`Hold to delete plate detection ${ev.plateText || ''}`}
-                                  className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 cursor-pointer disabled:opacity-50"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                </HoldToDelete>
+                                {canDeleteDetections && (
+                                  <HoldToDelete
+                                    onConfirm={() => void handleDeleteEvent(ev)}
+                                    busy={busyKey === `delete-event-${ev.id}`}
+                                    title="Delete this plate detection"
+                                    aria-label={`Hold to delete plate detection ${ev.plateText || ''}`}
+                                    className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </HoldToDelete>
+                                )}
                                 <span
                                   className={`text-[10px] font-medium capitalize whitespace-nowrap ${
                                     ev.reviewStatus === 'confirmed'
@@ -2689,9 +2913,10 @@ export function ManagerWorkspace({
                                 </div>
                               </div>
                             )}
-                          </div>
+                          </motion.div>
                         );
                       })}
+                      </AnimatePresence>
                     </div>
                   )}
                 </div>
@@ -2704,6 +2929,10 @@ export function ManagerWorkspace({
         {section === 'time' && (
           <ManagerTimePanel
             locations={locationChoices}
+            onMutated={() => {
+              void loadDashboardAndAll();
+              onDataMutated();
+            }}
           />
         )}
 
@@ -2714,7 +2943,10 @@ export function ManagerWorkspace({
           />
         )}
 
-        {/* 7. SETTINGS & PROFILE */}
+        {/* 7. VEHICLE LOGBOOK */}
+        {section === 'logbook' && <VehicleLogbookPanel locations={locationChoices} />}
+
+        {/* 8. SETTINGS & PROFILE */}
         {section === 'settings' && <ManagerSettingsPanel />}
           </motion.div>
         </AnimatePresence>

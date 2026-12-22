@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
-import { QRCodeSVG } from 'qrcode.react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -27,7 +26,9 @@ import { useToast } from '../../components/Toast';
 import { ActionButton, SkeletonBlock } from '../../components/ui/SlotixUI';
 import { GlassDatePicker } from '../../components/GlassDateRangePicker';
 import { GlassSelect } from '../../components/GlassSelect';
+import { QrGatePassFrame, QrMetallicSheenLayer } from '../../components/QrGatePassVisuals';
 import { UpiPaymentPanel } from '../../components/UpiPaymentPanel';
+import { PaymentSuccessOverlay } from '../../components/PaymentMorph';
 import {
   buildLocalBooking,
   buildLocalQrPass,
@@ -151,7 +152,10 @@ export function ParkingBookingDashboard({
   const [newColor, setNewColor] = useState('Obsidian Grey');
   const [savingVehicle, setSavingVehicle] = useState(false);
 
+  const reducedMotion = useReducedMotion();
   // Booking checkout / confirmation overlay state
+  const [paymentMorph, setPaymentMorph] = useState(false);
+  const morphTimerRef = useRef<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [cancellingHold, setCancellingHold] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -184,6 +188,13 @@ export function ParkingBookingDashboard({
       setSelectedLocationId(initialLocationId);
     }
   }, [initialLocationId]);
+
+  useEffect(
+    () => () => {
+      if (morphTimerRef.current !== null) window.clearTimeout(morphTimerRef.current);
+    },
+    []
+  );
 
   // 1. Load live parking facilities from PostgreSQL
   const loadLocations = useCallback(async () => {
@@ -686,12 +697,22 @@ export function ParkingBookingDashboard({
         },
       });
       setPendingBooking(res.booking);
-      setCheckoutStep('confirmed');
       void fetchSignedEntryQrPass(res.booking.id);
       notify('Payment verified — your reservation is confirmed.', 'success');
       onBookingCompleted();
       void loadSlotAvailability();
       void loadTimeslots();
+      if (reducedMotion) {
+        setCheckoutStep('confirmed');
+      } else {
+        setPaymentMorph(true);
+        if (morphTimerRef.current !== null) window.clearTimeout(morphTimerRef.current);
+        morphTimerRef.current = window.setTimeout(() => {
+          morphTimerRef.current = null;
+          setPaymentMorph(false);
+          setCheckoutStep('confirmed');
+        }, 620);
+      }
     } catch (err) {
       setCheckoutError(err instanceof Error ? err.message : 'Payment verification failed.');
     } finally {
@@ -862,7 +883,7 @@ export function ParkingBookingDashboard({
               <SkeletonBlock className="h-10 w-24 rounded-xl" />
               <SkeletonBlock className="h-10 w-24 rounded-xl" />
             </div>
-            <div className="rounded-2xl bg-[#13151b] border border-[#262932] p-4 space-y-3">
+            <div className="slotix-panel slotix-no-lift rounded-2xl bg-[#13151b] border border-[#262932] p-4 space-y-3">
               <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2.5">
                 {Array.from({ length: 5 }).map((_, i) => (
                   <SkeletonBlock key={`top-${i}`} className="h-[92px] rounded-xl" />
@@ -927,7 +948,7 @@ export function ParkingBookingDashboard({
     <div className="flex-1 bg-transparent slotix-page-in p-3.5 sm:p-4 lg:p-6 overflow-y-auto">
       <div className="max-w-[1440px] mx-auto grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
         {/* SECTION B — PARKING BOOKING PANEL (7 cols on xl) */}
-        <section className="xl:col-span-7 rounded-2xl bg-[#13151b] border border-[#262932] flex flex-col overflow-hidden shadow-[0_18px_48px_-24px_rgba(0,0,0,0.85)]">
+        <section className="slotix-panel xl:col-span-7 rounded-2xl bg-[#13151b] border border-[#262932] flex flex-col overflow-hidden shadow-[0_18px_48px_-24px_rgba(0,0,0,0.85)]">
           {/* 1. Facility Header & Selector */}
           <div className="p-4 sm:p-5 border-b border-[#262932] flex flex-col sm:flex-row sm:flex-wrap sm:items-start justify-between gap-3.5 sm:gap-4">
             <div className="space-y-1 min-w-0 flex-1">
@@ -1046,7 +1067,7 @@ export function ParkingBookingDashboard({
             </div>
 
             {/* 3. Architectural Parking Floor Layout */}
-            <div className="rounded-2xl bg-[#13151b] border border-[#262932] p-4 space-y-3">
+            <div className="slotix-panel slotix-no-lift rounded-2xl bg-[#13151b] border border-[#262932] p-4 space-y-3">
               {selectedVehicle && (
                 <div className="flex items-center justify-between text-[11px] text-[#94a3b8] pb-1 border-b border-[#202430]">
                   <span>
@@ -1653,41 +1674,47 @@ export function ParkingBookingDashboard({
               )}
 
               {checkoutStep === 'confirmed' && checkoutSnapshot && (
-                <div className="p-5 sm:p-6 text-center space-y-5">
-                  <div className="inline-flex items-center gap-2 text-[#e07a5f] font-semibold text-sm">
+                <div className="relative overflow-hidden p-5 sm:p-6 text-center space-y-5">
+                  <QrMetallicSheenLayer />
+                  <div className="relative z-10 inline-flex items-center gap-2 text-[#e07a5f] font-semibold text-sm">
                     <CheckCircle2 className="w-5 h-5" />
                     Slot Reserved &amp; Payment Verified
                   </div>
-                  <div className="rounded-lg bg-[#f28c6b]/10 border border-[#f28c6b]/30 p-2.5 text-xs text-[#cbd5e1] text-left leading-relaxed">
+                  <div className="relative z-10 rounded-lg bg-[#f28c6b]/10 border border-[#f28c6b]/30 p-2.5 text-xs text-[#cbd5e1] text-left leading-relaxed">
                     This QR is your <strong>server-signed gate entry pass</strong>, used to walk in at the
                     parking gate after the payment step. It is <strong>not a payment QR</strong>.
                     Payment for this reservation has already been completed.
                   </div>
 
                   {loadingQrPass ? (
-                    <div className="py-8 flex flex-col items-center gap-2 text-xs text-[#94a3b8]">
+                    <div className="relative z-10 py-8 flex flex-col items-center gap-2 text-xs text-[#94a3b8]">
                       <Loader2 className="w-5 h-5 animate-spin text-[#e07a5f]" />
                       Issuing server-signed gate entry pass
                       (this QR is for gate entry, not for payment)
                     </div>
                   ) : signedQrPass ? (
-                    <div className="space-y-2">
-                      <div className="inline-block bg-white p-4 rounded-2xl">
-                        <QRCodeSVG value={signedQrPass.token} size={168} />
-                      </div>
+                    <div className="relative z-10 space-y-2">
+                      <QrGatePassFrame
+                        token={signedQrPass.token}
+                        size={168}
+                        startIso={pendingBooking?.startTime}
+                        endIso={pendingBooking?.endTime}
+                        tokenExpiresAt={signedQrPass.expiresAt}
+                        bookingStatus={pendingBooking?.status ?? 'confirmed'}
+                      />
                       <div className="text-[11px] font-mono text-[#e07a5f]">
                         Cryptographically Signed Gate Token · Expires{' '}
                         {formatDateTime(signedQrPass.expiresAt)}
                       </div>
                     </div>
                   ) : (
-                    <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3.5 text-xs text-amber-200 text-left">
+                    <div className="relative z-10 rounded-xl bg-amber-500/10 border border-amber-500/30 p-3.5 text-xs text-amber-200 text-left">
                       {qrPassError ||
                         'Server-signed QR pass requires QR_SIGNING_SECRET to be configured on the backend.'}
                     </div>
                   )}
 
-                  <div className="space-y-1">
+                  <div className="relative z-10 space-y-1">
                     <div className="font-mono text-lg font-bold text-[#f8fafc]">
                       {pendingBooking.bookingRef}
                     </div>
@@ -1700,7 +1727,7 @@ export function ParkingBookingDashboard({
                     </p>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-center gap-3 pt-1">
+                  <div className="relative z-10 flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-center gap-3 pt-1">
                     <a
                       href={buildGoogleMapsNavigationUrl({
                         destinationLat: checkoutSnapshot.locationLat,
@@ -1723,6 +1750,7 @@ export function ParkingBookingDashboard({
           </motion.div>
         )}
       </AnimatePresence>
+      <PaymentSuccessOverlay show={paymentMorph} label="Payment verified — opening gate pass…" />
     </div>
   );
 }

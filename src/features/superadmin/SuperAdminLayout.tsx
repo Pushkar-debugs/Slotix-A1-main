@@ -8,9 +8,10 @@ import {
   useRef,
   useState,
 } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   BarChart3,
+  BookOpen,
   Building2,
   ChevronDown,
   ChevronLeft,
@@ -37,6 +38,7 @@ import { SlotixLogo } from '../../components/ui/SlotixUI';
 import { DisputesCenter } from './DisputesCenter';
 import { PlatformFinancials } from './PlatformFinancials';
 import { VehicleEntryExitLogsPanel } from '../../components/VehicleEntryExitLogsPanel';
+import { VehicleLogbookPanel } from '../logbook/VehicleLogbookPanel';
 import { SoundToggle } from '../../components/SoundToggle';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import { StaggerView, TAB_CONTAINER_TRANSITION } from '../../components/StaggerView';
@@ -49,6 +51,7 @@ export type SuperAdminSection =
   | 'disputes'
   | 'finance'
   | 'logs'
+  | 'logbook'
   | 'settings';
 
 interface NavEntry {
@@ -77,6 +80,7 @@ const NAV_GROUPS: { label: string; items: NavEntry[] }[] = [
       { id: 'disputes', label: 'Reports & Disputes', icon: LifeBuoy },
       { id: 'finance', label: 'Platform Financials', icon: BarChart3 },
       { id: 'logs', label: 'Vehicle Logs', icon: FileSpreadsheet },
+      { id: 'logbook', label: 'Vehicle Logbook', icon: BookOpen },
     ],
   },
   {
@@ -92,6 +96,7 @@ const SECTION_LABEL: Record<SuperAdminSection, string> = {
   disputes: 'Reports & Disputes',
   finance: 'Platform Financials',
   logs: 'Vehicle Logs',
+  logbook: 'Vehicle Logbook',
   settings: 'Settings & Profile',
 };
 
@@ -178,7 +183,7 @@ export function SuperAdminLayout({
 
   const glideSpring = reducedMotion
     ? { duration: 0 }
-    : { type: 'spring' as const, stiffness: 380, damping: 32, mass: 0.8 };
+    : { type: 'spring' as const, stiffness: 420, damping: 34, mass: 0.75 };
   const trailSpring = reducedMotion
     ? { duration: 0 }
     : { type: 'spring' as const, stiffness: 270, damping: 22, mass: 0.8 };
@@ -204,13 +209,34 @@ export function SuperAdminLayout({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const go = (next: SuperAdminSection) => {
+  const go = useCallback((next: SuperAdminSection) => {
     startTransition(() => setSection(next));
     const slug = SECTION_LABEL[next].toLowerCase().replace(/[^a-z]+/g, '-');
     if (typeof window !== 'undefined') {
       window.history.replaceState(null, '', `#super-admin/${slug}`);
     }
-  };
+  }, []);
+
+  // Broadcast active Super Admin facility scope to global live plate toasts
+  // and handle click-to-open navigation back into Vehicle Logbook.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(
+      new CustomEvent('slotix:superadmin-location', {
+        detail: {
+          locationId: locationFilter,
+          locations: locations.map((loc) => ({ id: loc.id, name: loc.name, code: loc.code })),
+        },
+      })
+    );
+  }, [locationFilter, locations]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onOpenLogbook = () => go('logbook');
+    window.addEventListener('slotix:open-logbook', onOpenLogbook);
+    return () => window.removeEventListener('slotix:open-logbook', onOpenLogbook);
+  }, [go]);
 
   const visibleGroups = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -235,6 +261,13 @@ export function SuperAdminLayout({
         return <PlatformFinancials locationFilter={locationFilter} />;
       case 'logs':
         return <VehicleEntryExitLogsPanel locationId={locationFilter} />;
+      case 'logbook':
+        return (
+          <VehicleLogbookPanel
+            locations={locations.map((loc) => ({ id: loc.id, name: loc.name, code: loc.code }))}
+            showOwnerColumn
+          />
+        );
       default:
         return <PlatformDashboard locationFilter={locationFilter} onNavigate={go} />;
     }
@@ -295,6 +328,7 @@ export function SuperAdminLayout({
           </button>
         </div>
 
+        <LayoutGroup id="slotix-superadmin-sidebar">
         <nav
           className="obs-scroll flex-1 overflow-y-auto overflow-x-hidden px-3 py-3"
           aria-label="Super admin navigation"
@@ -375,10 +409,20 @@ export function SuperAdminLayout({
                 style={{ position: 'absolute', left: 0, right: 0, top: 0 }}
                 className="slotix-nav-active slotix-nav-pill pointer-events-none z-[1] rounded-lg border"
               />
+              <motion.span
+                aria-hidden="true"
+                layoutId="superadmin-active-rail"
+                initial={false}
+                animate={{ y: navIndicator.top + 7, height: Math.max(8, navIndicator.height - 14) }}
+                transition={glideSpring}
+                style={{ position: 'absolute', left: 0, top: 0 }}
+                className="pointer-events-none z-[2] w-[3px] rounded-r-full bg-[linear-gradient(180deg,#e07a5f,#f28c6b)] shadow-[0_0_10px_rgba(224,122,95,0.7)]"
+              />
             </>
           )}
           </div>
         </nav>
+        </LayoutGroup>
 
         <div className="shrink-0 border-t border-white/[0.07] bg-[#101218]/90 p-2.5">
           <div

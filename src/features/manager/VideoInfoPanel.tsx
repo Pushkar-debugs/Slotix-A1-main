@@ -31,7 +31,18 @@ function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
 export function VideoInfoPanel({ cameraId }: VideoInfoPanelProps) {
   const { notify } = useToast();
   const [info, setInfo] = React.useState<
-    { durationSeconds: number; width: number; height: number; sourceFps: number; fileSizeBytes: number; playbackFps: number; originalName: string | null } | null
+    {
+      durationSeconds: number;
+      width: number;
+      height: number;
+      sourceFps: number;
+      fileSizeBytes: number;
+      playbackFps: number;
+      originalName: string | null;
+      codec?: string;
+      normalized?: boolean;
+      fileExists?: boolean;
+    } | null
   >(null);
   const [loading, setLoading] = React.useState(true);
   const [busyKey, setBusyKey] = React.useState<string | null>(null);
@@ -45,7 +56,7 @@ export function VideoInfoPanel({ cameraId }: VideoInfoPanelProps) {
         const result = await apiRequest<{ video: {
           durationSeconds: number; width: number; height: number;
           sourceFps: number; fileSizeBytes: number; playbackFps: number;
-          originalName: string | null;
+          originalName: string | null; codec?: string; normalized?: boolean; fileExists?: boolean;
         } | null }>(`/api/cameras/${cameraId}/video-info`);
         if (!cancelled && result.video) {
           setInfo(result.video);
@@ -180,10 +191,22 @@ export function VideoInfoPanel({ cameraId }: VideoInfoPanelProps) {
         />
         <InfoRow label="File size" value={formatFileSize(info.fileSizeBytes || 0)} />
         <InfoRow label="Stream FPS" value={info.playbackFps ? `${info.playbackFps} FPS` : '—'} />
+        {info.codec && (
+          <InfoRow
+            label="Codec"
+            value={`${info.codec.toUpperCase()}${info.normalized ? ' · H.264 MP4' : ''}`}
+          />
+        )}
       </div>
 
+      {info.fileExists === false && (
+        <p className="mt-2 text-[9.5px] leading-relaxed text-rose-300/90">
+          The video file is missing from uploads/camera-videos. Upload it again to restore playback and scanning.
+        </p>
+      )}
       <p className="mt-2 text-[9.5px] leading-relaxed text-[#64748b]">
         The preview plays this file directly and loops it, so the picture stays smooth.
+        If the browser cannot decode the codec, the preview switches to the OpenCV frame stream.
         ANPR scanning runs separately at the configured scan rate.
       </p>
     </div>

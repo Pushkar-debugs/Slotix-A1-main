@@ -101,6 +101,20 @@ export function TopNavbar({
   // ANPR heartbeat: the manager workspace reports every successful poll.
   const [lastSync, setLastSync] = useState<number | null>(null);
   const [syncPulse, setSyncPulse] = useState(false);
+  const [online, setOnline] = useState(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine !== false
+  );
+
+  useEffect(() => {
+    const goOnline = () => setOnline(true);
+    const goOffline = () => setOnline(false);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => {
+      window.removeEventListener('online', goOnline);
+      window.removeEventListener('offline', goOffline);
+    };
+  }, []);
 
   // Facility filter is limited to the signed-in account's assigned facilities.
   const facilities = useMemo(
@@ -263,6 +277,10 @@ export function TopNavbar({
     [onOpenPalette],
   );
 
+  // The Live sonar ring runs only while the app is online, in live mode, and
+  // (for ops workspaces) after at least one successful telemetry sync.
+  const liveConnected =
+    online && !demoEnabled && (!(isOpsWorkspace && canReadLiveData) || Boolean(lastSync));
   const chevronTransition = { duration: reducedMotion ? 0 : 0.15, ease: EASE };
 
   return (
@@ -417,10 +435,15 @@ export function TopNavbar({
           >
             <span
               aria-hidden="true"
-              className={`h-1.5 w-1.5 rounded-full ${
-                demoEnabled ? 'bg-amber-400' : 'bg-[#10b981]'
-              }`}
-            />
+              className="relative inline-flex h-1.5 w-1.5 shrink-0 items-center justify-center"
+            >
+              {liveConnected && <span className="slotix-sonar-ring" />}
+              <span
+                className={`relative h-1.5 w-1.5 rounded-full ${
+                  demoEnabled ? 'bg-amber-400' : online ? 'bg-[#10b981]' : 'bg-[#64748b]'
+                }`}
+              />
+            </span>
             {demoEnabled ? 'Demo ON' : 'Live'}
           </button>
 

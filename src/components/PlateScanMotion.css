@@ -1,0 +1,124 @@
+/* Plate detection laser-scan entrance and FULL badge breathing pulse.
+   All motion uses transform or opacity only. */
+
+.scan-row-fresh {
+  animation: scan-row-in 300ms ease-out both;
+}
+
+@keyframes scan-row-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.scan-plate-beam {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 55%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(242, 140, 107, 0) 0%,
+    rgba(242, 140, 107, 0.5) 40%,
+    rgba(255, 236, 224, 0.92) 50%,
+    rgba(224, 122, 95, 0.5) 60%,
+    rgba(224, 122, 95, 0) 100%
+  );
+  animation: scan-plate-beam 550ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+  will-change: transform, opacity;
+}
+
+@keyframes scan-plate-beam {
+  from {
+    transform: translate3d(-110%, 0, 0);
+    opacity: 0.9;
+  }
+  to {
+    transform: translate3d(190%, 0, 0);
+    opacity: 0;
+  }
+}
+
+.scan-badge-pulse {
+  animation: scan-badge-pulse 600ms ease-out 220ms both;
+}
+
+@keyframes scan-badge-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  45% {
+    transform: scale(1.14);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* FULL badge: slow crimson breathing on an inner ring and dot (opacity only). */
+.slotix-full-pulse {
+  position: relative;
+  overflow: hidden;
+}
+
+.slotix-full-pulse__ring {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 1px rgba(244, 63, 94, 0.85),
+    0 0 10px rgba(244, 63, 94, 0.45);
+  animation: slotix-full-breathe 2.6s ease-in-out infinite;
+  will-change: opacity;
+}
+
+.slotix-full-pulse__dot {
+  display: inline-block;
+  height: 6px;
+  width: 6px;
+  border-radius: 9999px;
+  background-color: #fb7185;
+  box-shadow: 0 0 6px rgba(244, 63, 94, 0.9);
+  animation: slotix-full-breathe 2.6s ease-in-out infinite;
+  will-change: opacity;
+}
+
+@keyframes slotix-full-breathe {
+  0%,
+  100% {
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scan-row-fresh,
+  .scan-plate-beam,
+  .scan-badge-pulse,
+  .slotix-full-pulse__ring,
+  .slotix-full-pulse__dot {
+    animation: none;
+  }
+
+  .scan-plate-beam {
+    display: none;
+  }
+
+  .slotix-full-pulse__ring,
+  .slotix-full-pulse__dot {
+    opacity: 0.85;
+  }
+}

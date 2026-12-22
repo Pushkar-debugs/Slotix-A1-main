@@ -50,6 +50,7 @@ import { DashboardHeroArt } from './DashboardHeroArt';
 import { PaymentRecord, SupportReport } from '../../types/slotix';
 import { formatCurrency, formatCurrencyCompact, formatDateTime } from '../../utils/format';
 import { StaggerView } from '../../components/StaggerView';
+import { OccupancyArcGauge } from '../../components/OccupancyArcGauge';
 import type { LiveLocationMetrics } from '../../hooks/useLiveLocationMetrics';
 
 export interface AdminKpis {
@@ -505,6 +506,14 @@ export function AdminDashboardPanels({
                 className="h-5"
               />
             }
+          />
+        </div>
+        <div className="mt-4 border-t border-white/[0.06] pt-4">
+          <OccupancyArcGauge
+            occupied={liveOccupied}
+            total={liveTotal}
+            available={liveAvailable}
+            label="Live facility occupancy"
           />
         </div>
       </PanelCard>

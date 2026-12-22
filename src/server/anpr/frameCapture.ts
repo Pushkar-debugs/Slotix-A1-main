@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, unlink } from 'node:fs/promises';
 import { resolveFfmpegPath, resolveFfprobePath } from '../toolPaths.ts';
+import { CAMERA_FRAME_DIR } from '../paths.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -201,7 +201,7 @@ async function runGrab(
  * some mobile IP camera apps do until they finish starting their server.
  */
 async function runCapture(rawUrl: string, credentials?: StreamCredentials): Promise<FrameCaptureResult> {
-  const framesDir = join(process.cwd(), 'uploads', 'camera-frames');
+  const framesDir = CAMERA_FRAME_DIR;
   await mkdir(framesDir, { recursive: true });
   const framePath = join(framesDir, `rtsp-frame-${randomUUID()}.jpg`);
   const targetUrl = buildAuthenticatedStreamUrl(rawUrl, credentials);
@@ -246,7 +246,7 @@ export async function captureFrameFromVideo(
   videoPath: string,
   offsetSeconds: number
 ): Promise<FrameCaptureResult> {
-  const framesDir = join(process.cwd(), 'uploads', 'camera-frames');
+  const framesDir = CAMERA_FRAME_DIR;
   await mkdir(framesDir, { recursive: true });
   const framePath = join(framesDir, `video-frame-${randomUUID()}.jpg`);
   try {

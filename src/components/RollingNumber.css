@@ -1,0 +1,65 @@
+/* Rolling odometer digits: only changed digits roll, using transform + opacity. */
+
+.rolling-number {
+  display: inline-flex;
+  align-items: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+
+.rolling-digit {
+  position: relative;
+  display: inline-block;
+  height: 1.15em;
+  line-height: 1.15em;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.rolling-digit__cell {
+  display: block;
+  height: 1.15em;
+  line-height: 1.15em;
+}
+
+.rolling-digit__in {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+
+.rolling-digit__out {
+  animation: rolling-digit-out 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.rolling-digit__in {
+  animation: rolling-digit-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes rolling-digit-out {
+  from {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+  to {
+    transform: translate3d(0, -100%, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes rolling-digit-in {
+  from {
+    transform: translate3d(0, 100%, 0);
+    opacity: 0;
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rolling-digit__out,
+  .rolling-digit__in {
+    animation: none;
+  }
+}

@@ -25,6 +25,7 @@ import {
 } from './features/support/reportIntent';
 import { AppRole } from './types/slotix';
 import { installSlotixClickSound } from './lib/soundEffects';
+import { LivePlateToastHost } from './components/LivePlateToastHost';
 
 const HASH_TO_NAV: Record<string, ShellNavId> = {
   '#book': 'discover',
@@ -37,6 +38,7 @@ const HASH_TO_NAV: Record<string, ShellNavId> = {
   '#manager': 'manager',
   '#manager-cctv': 'manager_cctv',
   '#manager-time': 'manager_time',
+  '#manager-logbook': 'manager_logbook',
   '#manager-feedback': 'manager_feedback',
   '#manager-settings': 'manager_settings',
   '#admin': 'admin_management',
@@ -44,6 +46,7 @@ const HASH_TO_NAV: Record<string, ShellNavId> = {
   '#admin-managers': 'admin_managers',
   '#admin-finance': 'admin_finance',
   '#admin-reports': 'admin_reports',
+  '#admin-logbook': 'admin_logbook',
   '#settings': 'admin_settings',
   '#admin-support': 'admin_support',
   '#admin-categories': 'admin_categories',
@@ -59,6 +62,7 @@ const NAV_TO_HASH: Record<ShellNavId, string> = {
   manager: '#manager',
   manager_cctv: '#manager-cctv',
   manager_time: '#manager-time',
+  manager_logbook: '#manager-logbook',
   manager_feedback: '#manager-feedback',
   manager_settings: '#manager-settings',
   admin_management: '#admin',
@@ -66,6 +70,7 @@ const NAV_TO_HASH: Record<ShellNavId, string> = {
   admin_managers: '#admin-managers',
   admin_finance: '#admin-finance',
   admin_reports: '#admin-reports',
+  admin_logbook: '#admin-logbook',
   admin_settings: '#settings',
   admin_support: '#admin-support',
   admin_categories: '#admin-categories',
@@ -83,6 +88,7 @@ const MANAGER_NAV_TO_SECTION: Partial<Record<ShellNavId, ManagerSection>> = {
   manager: 'dashboard',
   manager_cctv: 'cctv',
   manager_time: 'time',
+  manager_logbook: 'logbook',
   manager_feedback: 'feedback',
   manager_settings: 'settings',
 };
@@ -100,6 +106,7 @@ const MANAGER_SECTION_TO_NAV: Record<ManagerSection, ShellNavId> = {
   dashboard: 'manager',
   cctv: 'manager_cctv',
   time: 'manager_time',
+  logbook: 'manager_logbook',
   feedback: 'manager_feedback',
   settings: 'manager_settings',
 };
@@ -110,6 +117,7 @@ const ADMIN_SECTION_TO_NAV: Record<AdminSection, ShellNavId> = {
   managers: 'admin_managers',
   finance: 'admin_finance',
   reports: 'admin_reports',
+  logbook: 'admin_logbook',
   settings: 'admin_settings',
   support: 'admin_support',
   categories: 'admin_categories',
@@ -121,6 +129,7 @@ const ADMIN_NAV_TO_SECTION: Partial<Record<ShellNavId, AdminSection>> = {
   admin_managers: 'managers',
   admin_finance: 'finance',
   admin_reports: 'reports',
+  admin_logbook: 'logbook',
   admin_settings: 'settings',
   admin_support: 'support',
   admin_categories: 'categories',
@@ -320,6 +329,21 @@ function SlotixShell() {
     setEntryReveal(false);
   }, []);
 
+  const handleOpenLiveLogbook = useCallback(() => {
+    if (!profile) return;
+    if (effectiveRole === 'super_admin') {
+      window.dispatchEvent(new CustomEvent('slotix:open-logbook'));
+      return;
+    }
+    if (effectiveRole === 'admin') {
+      navigateTo(isManagerNav ? 'manager_logbook' : 'admin_logbook');
+      return;
+    }
+    if (effectiveRole === 'parking_manager') {
+      navigateTo('manager_logbook');
+    }
+  }, [profile, effectiveRole, isManagerNav, navigateTo]);
+
   const handleRoleViewChange = async (nextRole: AppRole) => {
     const ok = await switchAdminRolePreview(nextRole);
     if (!ok) {
@@ -389,6 +413,7 @@ function SlotixShell() {
           }}
           onProfileUpdated={refreshProfile}
         />
+        <LivePlateToastHost onNavigateToLogbook={handleOpenLiveLogbook} />
         {entryTransitionOverlay}
       </>
     );
@@ -500,6 +525,7 @@ function SlotixShell() {
         {authModalOpen && <AuthModal onClose={() => setAuthModalOpen(false)} />}
       </AnimatePresence>
     </AppShell>
+    <LivePlateToastHost onNavigateToLogbook={handleOpenLiveLogbook} />
     {entryTransitionOverlay}
     </>
   );

@@ -200,6 +200,13 @@ const DDL: string[] = [
   `ALTER TABLE cameras ADD COLUMN IF NOT EXISTS source_type TEXT NOT NULL DEFAULT 'rtsp'`,
   `ALTER TABLE cameras ADD COLUMN IF NOT EXISTS video_path TEXT DEFAULT ''`,
   `ALTER TABLE cameras ADD COLUMN IF NOT EXISTS video_original_name TEXT DEFAULT ''`,
+  // Uploaded video facts (resolution, FPS, duration, codec) so SOURCE MEDIA shows real values.
+  `ALTER TABLE cameras ADD COLUMN IF NOT EXISTS video_width INTEGER`,
+  `ALTER TABLE cameras ADD COLUMN IF NOT EXISTS video_height INTEGER`,
+  `ALTER TABLE cameras ADD COLUMN IF NOT EXISTS video_fps DOUBLE PRECISION`,
+  `ALTER TABLE cameras ADD COLUMN IF NOT EXISTS video_duration_seconds DOUBLE PRECISION`,
+  `ALTER TABLE cameras ADD COLUMN IF NOT EXISTS video_codec TEXT DEFAULT ''`,
+  `ALTER TABLE cameras ADD COLUMN IF NOT EXISTS video_normalized BOOLEAN DEFAULT FALSE`,
   `ALTER TABLE cctv_events ADD COLUMN IF NOT EXISTS vehicle_image_ref TEXT DEFAULT ''`,
   `ALTER TABLE cctv_events ADD COLUMN IF NOT EXISTS plate_image_ref TEXT DEFAULT ''`,
   `ALTER TABLE cctv_events ADD COLUMN IF NOT EXISTS match_status TEXT DEFAULT 'unmatched'`,
@@ -207,6 +214,13 @@ const DDL: string[] = [
   // Phase 20: exact detection timestamp (UTC) + matched bay reference for time-lapse views.
   `ALTER TABLE cctv_events ADD COLUMN IF NOT EXISTS detected_at TIMESTAMPTZ`,
   `ALTER TABLE cctv_events ADD COLUMN IF NOT EXISTS bay_ref TEXT DEFAULT ''`,
+  // Vehicle Logbook: compressed plate crop object path in Supabase Storage.
+  `ALTER TABLE cctv_events ADD COLUMN IF NOT EXISTS crop_image_path TEXT DEFAULT ''`,
+  `CREATE INDEX IF NOT EXISTS cctv_events_logbook_pair_idx ON cctv_events (plate_text, location_id, event_timestamp DESC)`,
+  `INSERT INTO system_settings (key, value, category, description) VALUES
+     ('logbook_crop_enabled', 'true', 'logbook', 'Save compressed plate crop images to the Vehicle Logbook'),
+     ('logbook_crop_retention_days', '15', 'logbook', 'Days to keep plate crop images before cleanup')
+   ON CONFLICT (key) DO NOTHING`,
   `UPDATE cctv_events SET detected_at = event_timestamp WHERE detected_at IS NULL`,
   `CREATE INDEX IF NOT EXISTS cctv_events_detected_at_idx ON cctv_events (detected_at DESC)`,
   `CREATE INDEX IF NOT EXISTS cctv_events_location_time_idx ON cctv_events (location_id, event_timestamp DESC)`,

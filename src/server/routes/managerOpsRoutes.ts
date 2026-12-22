@@ -29,6 +29,11 @@ import { writeAuditLog } from '../audit.ts';
 import { attachAssignedLocationScope } from '../locationScope.ts';
 import { calculateDurationChargeCents } from '../bookingLifecycle.ts';
 import { mapDatabaseError } from '../dbErrors.ts';
+import { generateProviderReference } from '../paymentCrypto.ts';
+import {
+  calculateOverstayChargeCents,
+  OVERSTAY_GRACE_MINUTES,
+} from '../parkingSettlement.ts';
 import { createNotification } from '../notify.ts';
 import { checkOperatingWindow } from '../operatingHours.ts';
 import {
@@ -52,7 +57,7 @@ import {
 } from '../analytics.ts';
 
 export const managerOpsRouter = Router();
-managerOpsRouter.use(requireAuth, requireRole('parking_manager', 'admin'));
+managerOpsRouter.use(requireAuth, requireRole('parking_manager', 'admin', 'super_admin'));
 managerOpsRouter.use(attachAssignedLocationScope);
 
 const verifyOccupancySchema = z.object({
@@ -232,20 +237,49 @@ managerOpsRouter.get('/overstay', async (req: AuthRequest, res) => {
 // ---------------------------------------------------------------------------
 
 const confirmPayLaterSchema = z.object({
-  method: z.enum(['cash', 'online']),
+  method: z.enum(['cash', 'upi', 'card', 'online']),
 });
 
+const PAY_LATER_METHOD_META: Record<
+  'cash' | 'upi' | 'card' | 'online',
+  { label: string; provider: string; stored: string }
+> = {
+  cash: { label: 'Cash at facility', provider: 'slotix_counter_cash', stored: 'cash' },
+  upi: { label: 'UPI at facility', provider: 'slotix_at_facility_upi', stored: 'upi' },
+  card: { label: 'Card at facility', provider: 'slotix_at_facility_card', stored: 'card' },
+  online: { label: 'Online at facility', provider: 'slotix_at_facility_online', stored: 'online' },
+};
+
+function isSuperAdminRequest(req: AuthRequest): boolean {
+  return req.profile?.role === 'super_admin' || req.effectiveRole === 'super_admin';
+}
+
 function assertAssigned(req: AuthRequest, locationId: number): boolean {
+  if (isSuperAdminRequest(req)) return true;
   const ids = assigned(req);
   if (ids.length === 0) return req.effectiveRole === 'admin';
   return ids.includes(locationId);
 }
 
+/** Strict scope: super_admin is global, everyone else only their active assignments. */
+async function scopedLocationIds(req: AuthRequest): Promise<number[]> {
+  if (isSuperAdminRequest(req)) {
+    const rows = await db.select({ id: parkingLocations.id }).from(parkingLocations);
+    return rows.map((row) => row.id);
+  }
+  return assigned(req);
+}
+
 /** Pay Later bookings waiting for money at the desk, plus every running session. */
 managerOpsRouter.get('/time-monitoring', async (req: AuthRequest, res) => {
-  const ids = assigned(req);
+  const ids = await scopedLocationIds(req);
   if (ids.length === 0) {
-    return res.json({ arrivals: [], sessions: [], serverTime: new Date().toISOString() });
+    return res.json({
+      arrivals: [],
+      sessions: [],
+      graceMinutes: OVERSTAY_GRACE_MINUTES,
+      serverTime: new Date().toISOString(),
+    });
   }
 
   try {
@@ -283,8 +317,12 @@ managerOpsRouter.get('/time-monitoring', async (req: AuthRequest, res) => {
         .select({
           session: parkingSessions,
           bookingRef: bookings.bookingRef,
+          bookingStartTime: bookings.startTime,
           bookingEndTime: bookings.endTime,
+          bookingStatus: bookings.status,
+          bookingPaymentStatus: bookings.paymentStatus,
           locationName: parkingLocations.name,
+          hourlyRateCents: parkingLocations.hourlyRateCents,
           slotCode: parkingSlots.slotCode,
           zoneName: parkingZones.name,
           floor: parkingZones.floor,
@@ -325,12 +363,19 @@ managerOpsRouter.get('/time-monitoring', async (req: AuthRequest, res) => {
         currency: row.booking.currency,
         status: row.booking.status,
         paymentStatus: row.booking.paymentStatus,
+        paymentMethod: row.booking.paymentMethod ?? null,
+        bookingType: row.booking.bookingType,
+        createdAt: row.booking.createdAt,
       })),
       sessions: sessionRows.map((row) => ({
         ...row.session,
         bookingRef: row.bookingRef,
+        bookingStartTime: row.bookingStartTime,
         bookingEndTime: row.bookingEndTime,
+        bookingStatus: row.bookingStatus,
+        bookingPaymentStatus: row.bookingPaymentStatus,
         locationName: row.locationName,
+        hourlyRateCents: row.hourlyRateCents,
         slotCode: row.slotCode,
         zoneName: row.zoneName,
         floor: row.floor,
@@ -338,6 +383,7 @@ managerOpsRouter.get('/time-monitoring', async (req: AuthRequest, res) => {
         vehicleLabel: `${row.vehicleLabel} ${row.vehicleModel}`,
         customerName: row.customerName,
       })),
+      graceMinutes: OVERSTAY_GRACE_MINUTES,
       serverTime: new Date().toISOString(),
     });
   } catch (error) {
@@ -354,9 +400,10 @@ managerOpsRouter.post('/pay-later/:id/confirm', async (req: AuthRequest, res) =>
   }
   const parsed = confirmPayLaterSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Choose the payment method: Cash or Online.' });
+    return res.status(400).json({ error: 'Choose the payment method: Cash, UPI or Card.' });
   }
   const method = parsed.data.method;
+  const methodMeta = PAY_LATER_METHOD_META[method];
   const now = new Date();
 
   try {
@@ -415,8 +462,8 @@ managerOpsRouter.post('/pay-later/:id/confirm', async (req: AuthRequest, res) =>
         .where(eq(bookings.id, booking.id))
         .returning();
 
-      const methodLabel = method === 'cash' ? 'Cash at facility' : 'Online at facility';
-      const provider = method === 'cash' ? 'slotix_counter_cash' : 'slotix_counter_online';
+      const methodLabel = methodMeta.label;
+      const provider = methodMeta.provider;
       const paymentRow = await tx
         .select({ id: payments.id })
         .from(payments)
@@ -465,7 +512,7 @@ managerOpsRouter.post('/pay-later/:id/confirm', async (req: AuthRequest, res) =>
     // Settlement columns are optional: older databases keep the payment row only.
     try {
       await db.execute(
-        sql`UPDATE bookings SET payment_method = ${method}, paid_at = ${now} WHERE id = ${bookingId}`
+        sql`UPDATE bookings SET payment_method = ${methodMeta.stored}, paid_at = ${now} WHERE id = ${bookingId}`
       );
     } catch (error) {
       console.warn(
@@ -488,11 +535,180 @@ managerOpsRouter.post('/pay-later/:id/confirm', async (req: AuthRequest, res) =>
       session: result.session,
       booking: result.booking,
       paymentMethod: method,
-      message: `Payment received in ${method === 'cash' ? 'cash' : 'online'}. The parking timer started.`,
+      timerStartedAt: result.session.entryTime,
+      message: `Payment received in ${method === 'cash' ? 'cash' : method === 'upi' ? 'UPI' : method === 'card' ? 'card' : 'online'}. The parking timer started.`,
     });
   } catch (error) {
     console.error('POST /api/manager/ops/pay-later/:id/confirm failed:', error);
     res.status(500).json({ error: 'Unable to confirm the payment and start the timer.' });
+  }
+});
+
+/**
+ * Manual checkout / gate release for an active session (for example when the
+ * exit camera missed the plate). Closes the session, settles the overstay due
+ * with the shared billing rule and records one manual exit event in the
+ * logbook. It never deletes any cctv_events rows.
+ */
+managerOpsRouter.post('/time-monitoring/sessions/:id/checkout', async (req: AuthRequest, res) => {
+  const sessionId = Number(req.params.id);
+  if (!Number.isInteger(sessionId) || sessionId <= 0) {
+    return res.status(400).json({ error: 'Invalid session ID.' });
+  }
+
+  try {
+    const result = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM parking_sessions WHERE id = ${sessionId} FOR UPDATE`);
+      const found = await tx
+        .select()
+        .from(parkingSessions)
+        .where(eq(parkingSessions.id, sessionId))
+        .limit(1);
+      if (found.length === 0) {
+        return { status: 404 as const, error: 'Parking session not found.' };
+      }
+      const sess = found[0];
+      if (!assertAssigned(req, sess.locationId)) {
+        return { status: 403 as const, error: 'Access denied for unassigned location.' };
+      }
+      if (sess.status !== 'active' || sess.exitTime !== null) {
+        return { status: 409 as const, error: 'Parking session is already completed.' };
+      }
+
+      const now = new Date();
+      await tx.execute(sql`SELECT id FROM bookings WHERE id = ${sess.bookingId} FOR UPDATE`);
+      await tx.execute(sql`SELECT id FROM parking_slots WHERE id = ${sess.slotId} FOR UPDATE`);
+
+      const locRows = await tx
+        .select({ hourlyRateCents: parkingLocations.hourlyRateCents })
+        .from(parkingLocations)
+        .where(eq(parkingLocations.id, sess.locationId))
+        .limit(1);
+      const metaRows = await tx
+        .select({
+          plateNumber: vehicles.plateNumber,
+          slotCode: parkingSlots.slotCode,
+          bookingRef: bookings.bookingRef,
+        })
+        .from(parkingSessions)
+        .innerJoin(vehicles, eq(parkingSessions.vehicleId, vehicles.id))
+        .innerJoin(parkingSlots, eq(parkingSessions.slotId, parkingSlots.id))
+        .innerJoin(bookings, eq(parkingSessions.bookingId, bookings.id))
+        .where(eq(parkingSessions.id, sess.id))
+        .limit(1);
+      const meta = metaRows[0];
+      const hourlyRateCents = locRows[0]?.hourlyRateCents ?? 0;
+
+      const actualDurationMinutes = Math.max(
+        1,
+        Math.ceil((now.getTime() - sess.entryTime.getTime()) / 60000)
+      );
+      const { overstayMinutes, overstayChargeCents } = calculateOverstayChargeCents(
+        now,
+        sess.expectedExitTime,
+        hourlyRateCents,
+        OVERSTAY_GRACE_MINUTES
+      );
+      const finalChargeCents = sess.finalChargeCents + overstayChargeCents;
+
+      const updatedSess = await tx
+        .update(parkingSessions)
+        .set({
+          exitTime: now,
+          additionalChargeCents: sess.additionalChargeCents + overstayChargeCents,
+          finalChargeCents,
+          status: 'completed',
+        })
+        .where(eq(parkingSessions.id, sess.id))
+        .returning();
+
+      await tx
+        .update(bookings)
+        .set({
+          status: 'completed',
+          totalAmountCents: finalChargeCents,
+          updatedAt: now,
+        })
+        .where(eq(bookings.id, sess.bookingId));
+
+      await tx
+        .update(parkingSlots)
+        .set({ operationalStatus: 'available', updatedAt: now })
+        .where(eq(parkingSlots.id, sess.slotId));
+
+      if (overstayChargeCents > 0) {
+        await tx.insert(payments).values({
+          bookingId: sess.bookingId,
+          sessionId: sess.id,
+          userProfileId: sess.userProfileId,
+          locationId: sess.locationId,
+          amountCents: overstayChargeCents,
+          currency: 'INR',
+          provider: 'slotix_manual_checkout',
+          providerReference: generateProviderReference(),
+          paymentMethodLabel: 'Manual Checkout Overstay Due (Pending Settlement)',
+          status: 'pending',
+        });
+      }
+
+      if (meta?.plateNumber) {
+        await tx.insert(cctvEvents).values({
+          sourceSystem: 'manual_checkout',
+          sourceCameraId: 'manual-checkout',
+          locationId: sess.locationId,
+          sourceEventId: `manual-checkout-${sess.id}-${now.getTime()}`,
+          eventType: 'vehicle_exit',
+          eventTimestamp: now,
+          detectedAt: now,
+          confidence: 1,
+          plateText: meta.plateNumber,
+          matchedBookingRef: meta.bookingRef ?? '',
+          reviewStatus: 'confirmed',
+          reviewedByProfileId: req.profile!.id,
+          reviewNotes: `Manual checkout by ${req.profile!.fullName}`,
+          matchStatus: 'session_closed',
+          sessionId: sess.id,
+          bayRef: meta.slotCode ?? '',
+        });
+      }
+
+      return {
+        status: 200 as const,
+        session: updatedSess[0] ?? sess,
+        actualDurationMinutes,
+        overstayMinutes,
+        overstayChargeCents,
+        locationId: sess.locationId,
+      };
+    });
+
+    if ('error' in result) {
+      return res.status(result.status).json({ error: result.error });
+    }
+
+    await writeAuditLog({
+      actorProfileId: req.profile!.id,
+      actorEmail: req.profile!.email,
+      actorRole: req.effectiveRole || req.profile!.role,
+      action: 'manager_manual_checkout',
+      entityType: 'parking_session',
+      entityId: sessionId,
+      metadata: {
+        locationId: result.locationId,
+        actualDurationMinutes: result.actualDurationMinutes,
+        overstayChargeCents: result.overstayChargeCents,
+      },
+    });
+
+    res.json({
+      session: result.session,
+      actualDurationMinutes: result.actualDurationMinutes,
+      overstayMinutes: result.overstayMinutes,
+      overstayChargeCents: result.overstayChargeCents,
+    });
+  } catch (error) {
+    console.error('POST /api/manager/ops/time-monitoring/sessions/:id/checkout failed:', error);
+    res.status(500).json({ error: 'Unable to complete the manual checkout.' });
   }
 });
 

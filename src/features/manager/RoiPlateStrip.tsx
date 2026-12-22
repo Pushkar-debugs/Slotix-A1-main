@@ -3,6 +3,7 @@ import { ScanLine, Check, Pencil } from 'lucide-react';
 import { apiBlob, apiRequest } from '../../services/api';
 import { useToast } from '../../components/Toast';
 import { PlateBadge } from '../../components/PlateBadge';
+import { useLaserScanTracking } from '../../components/LaserScanReveal';
 
 export interface RoiDetection {
   id: string | number;
@@ -91,10 +92,12 @@ function CropThumb({
   eventId,
   plate,
   confidence,
+  scanning = false,
 }: {
   eventId?: number | null;
   plate: string;
   confidence: number;
+  scanning?: boolean;
 }) {
   const [url, setUrl] = React.useState<string | null>(null);
   const [failed, setFailed] = React.useState(false);
@@ -138,6 +141,7 @@ function CropThumb({
         <PlateSurface text={plate} />
       )}
       <span className={`absolute inset-y-0 left-0 w-[2px] ${TIER_STYLES[tier].bar}`} aria-hidden="true" />
+      {scanning && <span aria-hidden="true" className="scan-plate-beam" />}
     </div>
   );
 }
@@ -153,12 +157,16 @@ export function RoiPlateStrip({
   detections,
   title = 'Live ROI plate crops',
   className = '',
+  scanContextKey = 'roi',
 }: {
   detections: RoiDetection[];
   title?: string;
   className?: string;
+  /** Camera/filter context for the laser-scan entrance of new crops. */
+  scanContextKey?: string;
 }) {
   const { notify } = useToast();
+  const freshIds = useLaserScanTracking({ events: detections, contextKey: scanContextKey });
   const [editingId, setEditingId] = React.useState<string | number | null>(null);
   const [draft, setDraft] = React.useState('');
   const [busyId, setBusyId] = React.useState<string | number | null>(null);
@@ -231,6 +239,7 @@ export function RoiPlateStrip({
             const plateText = edits[String(row.id)] ?? row.plateText;
             const pct = pctOf(row.confidence);
             const editing = editingId === row.id;
+            const isFresh = freshIds.has(String(row.id));
             const time = new Date(row.timestamp);
             const timeLabel = Number.isNaN(time.getTime())
               ? '—'
@@ -239,17 +248,24 @@ export function RoiPlateStrip({
             return (
               <div
                 key={row.id}
-                className="w-[172px] shrink-0 overflow-hidden rounded-lg border border-white/[0.05] bg-[#1a1e28]/60 p-2"
+                className={`w-[172px] shrink-0 overflow-hidden rounded-lg border border-white/[0.05] bg-[#1a1e28]/60 p-2${isFresh ? ' scan-row-fresh' : ''}`}
               >
                 <CropThumb
                   eventId={group.cropEventId}
                   plate={plateText}
                   confidence={row.confidence}
+                  scanning={isFresh}
                 />
 
                 <div className="mt-1.5 flex items-center justify-between gap-1">
                   <span className="flex min-w-0 items-center gap-1">
-                    <PlateBadge plate={plateText || '—'} size="sm" showCopy={false} />
+                    <PlateBadge
+                      plate={plateText || '—'}
+                      size="sm"
+                      showCopy={false}
+                      resolveNew={isFresh}
+                      resolveKey={row.id}
+                    />
                     {group.count > 1 && (
                       <span
                         className="obs-mono shrink-0 rounded border border-white/[0.08] bg-[#090a0d] px-1 py-0.5 text-[9px] font-semibold tabular-nums text-[#94a3b8]"
@@ -266,7 +282,7 @@ export function RoiPlateStrip({
 
                 <div className="mt-1.5 flex items-center justify-between gap-1">
                   <span
-                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9px] font-semibold tabular-nums ${styles.pill}`}
+                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9px] font-semibold tabular-nums ${styles.pill}${isFresh ? ' scan-badge-pulse' : ''}`}
                     title={styles.label}
                   >
                     <span className={`h-1 w-1 rounded-full ${styles.bar}`} aria-hidden="true" />

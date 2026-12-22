@@ -1,5 +1,6 @@
 import React from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { RollingNumber } from '../../components/RollingNumber';
 import {
   Activity,
   AlertTriangle,
@@ -52,6 +53,7 @@ import { RoiPlateStrip } from '../manager/RoiPlateStrip';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import type { LiveLocationMetrics } from '../../hooks/useLiveLocationMetrics';
 import { StaggerView } from '../../components/StaggerView';
+import { OccupancyArcGauge } from '../../components/OccupancyArcGauge';
 import {
   formatCurrency,
   formatCurrencyCompact,
@@ -295,7 +297,7 @@ export function ManagerDashboardPanels({
         <div className="grid grid-cols-2 gap-2.5 auto-rows-fr">
           <MiniStat
             label="Occupied"
-            value={occupiedSlots}
+            value={<RollingNumber value={occupiedSlots} />}
             tone="rose"
             hint={`of ${totalSlots} slots`}
             icon={Car}
@@ -303,7 +305,7 @@ export function ManagerDashboardPanels({
           />
           <MiniStat
             label="Available"
-            value={availableSlots}
+            value={<RollingNumber value={availableSlots} />}
             tone="accent"
             hint={live && live.full ? 'FULL' : 'ready to book'}
             icon={CheckCircle2}
@@ -311,7 +313,7 @@ export function ManagerDashboardPanels({
           />
           <MiniStat
             label="Reserved"
-            value={reservedSlots}
+            value={<RollingNumber value={reservedSlots} />}
             tone="accent"
             hint="active bookings"
             icon={Building2}
@@ -319,7 +321,7 @@ export function ManagerDashboardPanels({
           />
           <MiniStat
             label="ANPR reads"
-            value={anprReads}
+            value={<RollingNumber value={anprReads} />}
             tone={anprReads > 0 ? 'accent' : 'default'}
             hint={anprHint}
             icon={Camera}
@@ -383,6 +385,24 @@ export function ManagerDashboardPanels({
           }
         />
       </div>
+
+      {/* Live occupancy arc gauge — updates with realtime/polled metrics */}
+      <PanelCard
+        title="Live occupancy"
+        subtitle="Current slot occupancy across your assigned facilities · updates live"
+        icon={Activity}
+        action={
+          <StatusPill tone={occupancyPercent > 85 ? 'rose' : occupancyPercent >= 71 ? 'amber' : 'accent'}>
+            {occupancyPercent}% occupied
+          </StatusPill>
+        }
+      >
+        <OccupancyArcGauge
+          occupied={occupiedSlots}
+          total={totalSlots}
+          available={availableSlots}
+        />
+      </PanelCard>
 
       {/* Live ANPR plate reads — refreshed by the 2 s poll */}
       <PanelCard
@@ -758,7 +778,10 @@ export function ManagerDashboardPanels({
 
       </div>
 
-      <RoiPlateStrip detections={roiDetections} />
+      <RoiPlateStrip
+        detections={roiDetections}
+        scanContextKey={`${selectedLocationId ?? 'all'}|${demo.demoMode ? 'demo' : 'live'}`}
+      />
 
       <AnprActivityPanel onOpenSection={() => onSelectSection('cctv')} />
     </StaggerView>

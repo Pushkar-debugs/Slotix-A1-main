@@ -1,10 +1,12 @@
 import React from 'react';
 import { ArrowDownLeft, ArrowUpRight, Camera, Check, Clock3, Pencil, RefreshCw, ScanLine, X } from 'lucide-react';
 import { apiBlob, apiRequest } from '../../services/api';
-import { EmptyState, PanelCard, StatusPill } from '../../components/ui/SlotixUI';
+import { PanelCard, StatusPill } from '../../components/ui/SlotixUI';
+import { RadarEmptyState } from '../../components/RadarEmptyState';
 import { formatRelativeTime } from '../../utils/format';
 import { useToast } from '../../components/Toast';
 import { PlateFilterBar } from '../../components/PlateFilterBar';
+import { OcrPlateResolve } from '../../components/OcrPlateResolve';
 import { VehicleLogExportButton } from '../../components/VehicleLogExportButton';
 import {
   formatElapsedDuration,
@@ -318,10 +320,18 @@ export function AnprActivityPanel({ onOpenSection }: { onOpenSection?: () => voi
         if (sseMode === 'none') void load();
       }
     };
+    const onEventsChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ deletedIds?: number[] }>).detail;
+      if (!Array.isArray(detail?.deletedIds) || detail.deletedIds.length === 0) return;
+      const deletedSet = new Set(detail.deletedIds);
+      setEvents((prev) => prev.filter((row) => !deletedSet.has(row.id)));
+    };
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('slotix:cctv-events-changed', onEventsChanged);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('slotix:cctv-events-changed', onEventsChanged);
       if (sseCleanupRef.current) sseCleanupRef.current();
     };
   }, [load, startSse, sseMode]);
@@ -451,15 +461,19 @@ export function AnprActivityPanel({ onOpenSection }: { onOpenSection?: () => voi
           {error}
         </div>
       ) : events.length === 0 ? (
-        <EmptyState
+        <RadarEmptyState
           icon={ScanLine}
-          title="No detections yet"
-          message="Plate reads appear here automatically once an RTSP camera is scanning. Add a camera in the RTSP Cameras panel to start detection."
+          tone="copper"
+          title="All clear — no detections yet"
+          subtitle="Plate reads appear here automatically once an RTSP camera is scanning. Add a camera in the RTSP Cameras panel to start detection."
         />
       ) : filtered.length === 0 ? (
-        <div className="rounded-lg border border-[#262932] bg-[#1a1e28]/50 px-3 py-6 text-center text-[11px] text-[#94a3b8]">
-          No detections match the current search or date range.
-        </div>
+        <RadarEmptyState
+          icon={ScanLine}
+          tone="emerald"
+          title="All clear — no detections match these filters"
+          subtitle="Try a wider date range or clear the search."
+        />
       ) : (
         <ul className="divide-y divide-[#262932]/80">
           {filtered.map((event) => (
@@ -477,9 +491,12 @@ export function AnprActivityPanel({ onOpenSection }: { onOpenSection?: () => voi
 
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-mono text-xs font-bold tracking-wide text-[#f8fafc]">
-                    {event.plateText || '—'}
-                  </span>
+                  <OcrPlateResolve
+                    plate={event.plateText || '—'}
+                    isNew={freshIds.includes(event.id)}
+                    eventId={event.id}
+                    className="text-xs font-bold tracking-wide text-[#f8fafc]"
+                  />
                   {event.eventType === 'vehicle_entry' ? (
                     <span className="inline-flex items-center gap-0.5 text-[9.5px] font-semibold text-[#f28c6b]">
                       <ArrowDownLeft className="h-2.5 w-2.5" /> ENTRY

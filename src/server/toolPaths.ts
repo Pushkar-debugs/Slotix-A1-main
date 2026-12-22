@@ -1,5 +1,8 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { PROJECT_ROOT } from './paths.ts';
+
+const warnedMissing = new Set<string>();
 
 /**
  * Resolve an external CLI tool in a predictable order:
@@ -7,9 +10,9 @@ import path from 'node:path';
  *   2. a project-local portable install under `tools/`,
  *   3. the bare binary name (resolved through the process PATH).
  *
- * This keeps FFmpeg and pg_dump working on Windows development machines and on
- * servers/containers without editing code, while never silently pretending the
- * tool exists — callers still verify it by executing `--version`.
+ * An env var that points at a file missing on this machine is ignored, so a
+ * leftover path from another computer never disables FFmpeg. Callers still
+ * verify the tool by executing it.
  */
 export function resolveToolPath(
   envVar: string,
@@ -17,10 +20,18 @@ export function resolveToolPath(
   binaryName: string
 ): string {
   const configured = process.env[envVar]?.trim();
-  if (configured) return configured;
+  if (configured) {
+    if (existsSync(configured)) return configured;
+    if (!warnedMissing.has(envVar)) {
+      warnedMissing.add(envVar);
+      console.warn(
+        `[tools] ${envVar} points to a missing file (${configured}); using ${binaryName} from the system PATH instead.`
+      );
+    }
+  }
 
   for (const candidate of localCandidates) {
-    const absolute = path.resolve(process.cwd(), candidate);
+    const absolute = path.resolve(PROJECT_ROOT, candidate);
     if (existsSync(absolute)) return absolute;
   }
 
