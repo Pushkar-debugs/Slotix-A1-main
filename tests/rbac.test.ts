@@ -170,6 +170,12 @@ describe('Phase 2: Authentication, RBAC & IDOR Verification', () => {
     matchedBookingRef: string;
     reviewStatus: string;
     reviewNotes: string;
+    originalPlateNumber: string | null;
+    ocrReviewStatus: string;
+    plateCorrectedBy: number | null;
+    plateCorrectedByName: string;
+    plateCorrectedAt: Date | null;
+    plateCorrectionNote: string;
     evidenceReference: string;
     vehicleImageRef: string;
     plateImageRef: string;
@@ -200,6 +206,12 @@ describe('Phase 2: Authentication, RBAC & IDOR Verification', () => {
         matchedBookingRef: '',
         reviewStatus: 'pending',
         reviewNotes: '',
+        originalPlateNumber: null,
+        ocrReviewStatus: 'unreviewed',
+        plateCorrectedBy: null,
+        plateCorrectedByName: '',
+        plateCorrectedAt: null,
+        plateCorrectionNote: '',
         evidenceReference: '',
         vehicleImageRef: '',
         plateImageRef: '',
@@ -227,6 +239,12 @@ describe('Phase 2: Authentication, RBAC & IDOR Verification', () => {
         matchedBookingRef: '',
         reviewStatus: 'pending',
         reviewNotes: '',
+        originalPlateNumber: null,
+        ocrReviewStatus: 'unreviewed',
+        plateCorrectedBy: null,
+        plateCorrectedByName: '',
+        plateCorrectedAt: null,
+        plateCorrectionNote: '',
         evidenceReference: '',
         vehicleImageRef: '',
         plateImageRef: '',
@@ -254,6 +272,12 @@ describe('Phase 2: Authentication, RBAC & IDOR Verification', () => {
         matchedBookingRef: '',
         reviewStatus: 'pending',
         reviewNotes: '',
+        originalPlateNumber: null,
+        ocrReviewStatus: 'unreviewed',
+        plateCorrectedBy: null,
+        plateCorrectedByName: '',
+        plateCorrectedAt: null,
+        plateCorrectionNote: '',
         evidenceReference: '',
         vehicleImageRef: '',
         plateImageRef: '',
@@ -462,6 +486,41 @@ describe('Phase 2: Authentication, RBAC & IDOR Verification', () => {
           Promise.resolve(executeDelete()).then(resolve, reject),
       };
       return deleteChain;
+    });
+
+    mock.method(db, 'update', (table: unknown) => {
+      let pendingValues: Record<string, unknown> = {};
+      let whereFilters: { ids: number[] | null; locationIds: number[] | null } = {
+        ids: null,
+        locationIds: null,
+      };
+      const executeUpdate = () => {
+        if (table !== cctvEvents) return [];
+        const updated: typeof mockCctvRows = [];
+        for (const row of mockCctvRows) {
+          if (whereFilters.ids && !whereFilters.ids.includes(row.id)) continue;
+          if (whereFilters.locationIds && !whereFilters.locationIds.includes(row.locationId)) {
+            continue;
+          }
+          Object.assign(row, pendingValues);
+          updated.push({ ...row });
+        }
+        return updated;
+      };
+      const updateChain: Record<string, unknown> = {
+        set: (values: Record<string, unknown>) => {
+          pendingValues = values;
+          return updateChain;
+        },
+        where: (condition: unknown) => {
+          whereFilters = extractWhereFilters(condition);
+          return updateChain;
+        },
+        returning: async () => executeUpdate(),
+        then: (resolve: (val: unknown[]) => void, reject?: (err: unknown) => void) =>
+          Promise.resolve(executeUpdate()).then(resolve, reject),
+      };
+      return updateChain;
     });
 
     mock.method(db, 'execute', async () => []);
@@ -890,5 +949,117 @@ describe('Phase 2: Authentication, RBAC & IDOR Verification', () => {
     assert.equal(ownerCctvDelLoc2.status, 200);
     const ownerCctvBody = await ownerCctvDelLoc2.json();
     assert.deepEqual(ownerCctvBody.deletedIds, [902]);
+  });
+
+  it('OCR Plate Review: scoped manager/admin can fix/verify with immutable original plate; cross-tenant & normal_user get 403', async () => {
+    resetMockCctvRows();
+
+    // 1. normal_user is blocked (403)
+    const normalAttempt = await fetch(`${baseUrl}/api/vehicle-logbook/events/901/plate`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: 'Bearer uid-normal-1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ mode: 'correct', plateNumber: 'MH12AA1002' }),
+    });
+    assert.equal(normalAttempt.status, 403);
+
+    // 2. Cross-tenant: Admin A cannot edit Admin B's facility event (location 2)
+    const adminCross = await fetch(`${baseUrl}/api/vehicle-logbook/events/902/plate`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: 'Bearer uid-admin-1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ mode: 'correct', plateNumber: 'MH14BB2003' }),
+    });
+    assert.equal(adminCross.status, 403);
+
+    // 3. Manager outside assigned facility gets 403
+    const managerCross = await fetch(`${baseUrl}/api/vehicle-logbook/events/902/plate`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: 'Bearer uid-manager-1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ mode: 'correct', plateNumber: 'MH14BB2003' }),
+    });
+    assert.equal(managerCross.status, 403);
+
+    // 4. Invalid plate rejected with 400
+    const invalidPlate = await fetch(`${baseUrl}/api/vehicle-logbook/events/901/plate`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: 'Bearer uid-manager-1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ mode: 'correct', plateNumber: '  !!  ' }),
+    });
+    assert.equal(invalidPlate.status, 400);
+
+    // 5. Assigned parking_manager can verify without changing the plate
+    const managerVerify = await fetch(`${baseUrl}/api/vehicle-logbook/events/903/plate`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: 'Bearer uid-manager-1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ mode: 'verify', note: 'Clear night frame' }),
+    });
+    assert.equal(managerVerify.status, 200);
+    const managerVerifyBody = await managerVerify.json();
+    assert.equal(managerVerifyBody.event.ocrReviewStatus, 'verified');
+    assert.equal(managerVerifyBody.event.plate, 'MH12CC3003');
+    assert.equal(managerVerifyBody.event.originalPlateNumber, null);
+    assert.equal(mockCctvRows.find((row) => row.id === 903)?.plateText, 'MH12CC3003');
+    assert.equal(mockCctvRows.find((row) => row.id === 903)?.confidence, 0.97);
+
+    // 6. Assigned admin corrects plate: normalized, original AI plate preserved, confidence untouched
+    const adminFix = await fetch(`${baseUrl}/api/vehicle-logbook/events/901/plate`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: 'Bearer uid-admin-1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ mode: 'correct', plateNumber: ' mh12-aa-1002 ', note: 'Rain blur' }),
+    });
+    assert.equal(adminFix.status, 200);
+    const adminFixBody = await adminFix.json();
+    assert.equal(adminFixBody.event.plate, 'MH12AA1002');
+    assert.equal(adminFixBody.event.originalPlateNumber, 'MH12AA1001');
+    assert.equal(adminFixBody.event.ocrReviewStatus, 'corrected');
+    assert.equal(adminFixBody.event.confidence, 0.96);
+    assert.equal(adminFixBody.event.plateCorrectedByName, 'Platform Admin');
+    assert.equal(adminFixBody.event.plateCorrectionNote, 'Rain blur');
+    assert.equal(mockCctvRows.find((row) => row.id === 901)?.plateText, 'MH12AA1002');
+    assert.equal(mockCctvRows.find((row) => row.id === 901)?.confidence, 0.96);
+
+    // 7. Second edit never overwrites original_plate_number
+    const adminFixAgain = await fetch(`${baseUrl}/api/vehicle-logbook/events/901/plate`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: 'Bearer uid-admin-1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ mode: 'correct', plateNumber: 'MH12AA1003', note: 'Second pass' }),
+    });
+    assert.equal(adminFixAgain.status, 200);
+    const adminFixAgainBody = await adminFixAgain.json();
+    assert.equal(adminFixAgainBody.event.plate, 'MH12AA1003');
+    assert.equal(adminFixAgainBody.event.originalPlateNumber, 'MH12AA1001');
+    assert.equal(mockCctvRows.find((row) => row.id === 901)?.originalPlateNumber, 'MH12AA1001');
+
+    // 8. Manager still blocked from delete endpoints
+    const managerDelete = await fetch(`${baseUrl}/api/vehicle-logbook/events/901`, {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer uid-manager-1' },
+    });
+    assert.equal(managerDelete.status, 403);
+    const managerCctvDelete = await fetch(`${baseUrl}/api/cctv-events/901`, {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer uid-manager-1' },
+    });
+    assert.equal(managerCctvDelete.status, 403);
   });
 });

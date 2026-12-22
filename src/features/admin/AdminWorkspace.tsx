@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Bar,
   BarChart,
@@ -54,6 +54,7 @@ import {
 } from '../../components/ui/SlotixUI';
 import { RollingNumber } from '../../components/RollingNumber';
 import { HoldToDelete } from '../../components/HoldToDelete';
+import { RadarEmptyState } from '../../components/RadarEmptyState';
 import { RefreshParkingLane, useRefreshAnimation } from '../../components/RefreshParkingLane';
 import { GlassSelect } from '../../components/GlassSelect';
 import {
@@ -66,6 +67,7 @@ import { formatCurrency, formatDateTime } from '../../utils/format';
 import { AdminParkingConfigPanel } from './AdminConfigPanels';
 import { AdminDashboardPanels } from '../dashboards/AdminDashboardPanels';
 import { ReportsAnalyticsView } from '../reports/ReportsAnalyticsView';
+import { CopperSkeleton } from '../../components/CopperSkeleton';
 import { AvatarEditor } from '../../components/ProfileAvatar';
 import { UpiSettingsForm } from '../../components/UpiSettingsForm';
 import { VehicleEntryExitLogsPanel } from '../../components/VehicleEntryExitLogsPanel';
@@ -212,12 +214,53 @@ interface AdminWorkspaceProps {
   onSelectSection?: (section: AdminSection) => void;
 }
 
+function FinancePanelSkeleton() {
+  return (
+    <div className="space-y-5" role="status" aria-label="Loading financial management">
+      <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((key) => (
+          <div key={key} className="rounded-2xl border border-white/[0.06] bg-[#13151b] p-4">
+            <CopperSkeleton className="h-2.5 w-24 rounded" />
+            <CopperSkeleton className="mt-3 h-7 w-32 rounded-lg" />
+            <CopperSkeleton className="mt-4 h-2 w-full rounded-full" />
+          </div>
+        ))}
+      </div>
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div className="rounded-2xl border border-white/[0.06] bg-[#13151b] p-4 lg:col-span-2">
+          <CopperSkeleton className="h-3.5 w-48 rounded" />
+          <CopperSkeleton className="mt-2 h-2.5 w-64 max-w-full rounded" />
+          <CopperSkeleton className="mt-4 h-[190px] w-full rounded-xl" />
+        </div>
+        <div className="rounded-2xl border border-white/[0.06] bg-[#13151b] p-4">
+          <CopperSkeleton className="h-3.5 w-40 rounded" />
+          <CopperSkeleton className="mt-2 h-2.5 w-32 rounded" />
+          <div className="mt-4 grid grid-cols-2 gap-2">
+            {[0, 1, 2, 3].map((key) => (
+              <CopperSkeleton key={key} className="h-[62px] rounded-lg" />
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="rounded-2xl border border-white/[0.06] bg-[#13151b] p-4">
+        <CopperSkeleton className="h-3.5 w-44 rounded" />
+        <div className="mt-4 space-y-2">
+          {[0, 1, 2, 3, 4, 5].map((key) => (
+            <CopperSkeleton key={key} className="h-11 w-full rounded-lg" />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function AdminWorkspace({
   activeSection = 'dashboard',
   onDataMutated,
   onSelectSection,
 }: AdminWorkspaceProps) {
   const { notify } = useToast();
+  const reducedMotion = useReducedMotion();
   const { profile, refreshProfile } = useAuth();
   const section: AdminSection = activeSection;
   const [loading, setLoading] = useState(true);
@@ -1099,6 +1142,9 @@ export function AdminWorkspace({
 
         {/* 5. FINANCIAL MANAGEMENT (NO Platform Commission Management) */}
         {section === 'finance' && (
+          loading && !demoMode && transactions.length === 0 ? (
+            <FinancePanelSkeleton />
+          ) : (
           <StaggerView className="space-y-5">
             <div className="slotix-stagger grid grid-cols-2 lg:grid-cols-4 gap-3.5">
               <button
@@ -1202,7 +1248,11 @@ export function AdminWorkspace({
               >
                 <div className="slotix-chart-frame h-[190px] w-full">
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={financeChartData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+                    <BarChart
+                      key={`finance-chart-${financeFilter}-${financeSummary.totalTransactions}`}
+                      data={financeChartData}
+                      margin={{ top: 8, right: 8, left: -12, bottom: 0 }}
+                    >
                       <CartesianGrid strokeDasharray="3 3" stroke="#1a1e28" vertical={false} />
                       <XAxis dataKey="name" {...chartAxisProps} />
                       <YAxis {...chartAxisProps} width={56} />
@@ -1213,7 +1263,16 @@ export function AdminWorkspace({
                           />
                         }
                       />
-                      <Bar dataKey="Amount" fill="#e07a5f" radius={[6, 6, 0, 0]} maxBarSize={52} />
+                      <Bar
+                        dataKey="Amount"
+                        fill="#e07a5f"
+                        radius={[6, 6, 0, 0]}
+                        maxBarSize={52}
+                        isAnimationActive={!reducedMotion}
+                        animationDuration={600}
+                        animationEasing="ease-out"
+                        animationBegin={0}
+                      />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -1375,6 +1434,7 @@ export function AdminWorkspace({
               </div>
             </PanelCard>
           </StaggerView>
+          )
         )}
 
         {/* 5. REPORTS & ANALYTICS (admin only) */}
@@ -1678,10 +1738,14 @@ export function AdminWorkspace({
         {/* 7. CUSTOMER REPORTS & HELP REPORTS */}
         {section === 'support' && (
           <StaggerView className="space-y-4">
-          <div className="rounded-xl bg-[#13151b] border border-[#262932] divide-y divide-[#262932]/80">
+          <div className="slotix-panel slotix-no-lift rounded-xl bg-[#13151b] border border-[#262932] divide-y divide-[#262932]/80">
             {supportReports.length === 0 ? (
-              <div className="p-8 text-center text-xs text-[#94a3b8]">
-                No customer reports or support tickets submitted yet.
+              <div className="p-3">
+                <RadarEmptyState
+                  tone="emerald"
+                  title="All clear — no open customer reports"
+                  subtitle="Customer reports and support tickets submitted from the help center appear here for resolution."
+                />
               </div>
             ) : (
               supportReports.map((r) => (

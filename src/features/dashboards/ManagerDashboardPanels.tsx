@@ -53,6 +53,7 @@ import { RoiPlateStrip } from '../manager/RoiPlateStrip';
 import { useDemoSimulation } from '../../context/DemoSimulationContext';
 import type { LiveLocationMetrics } from '../../hooks/useLiveLocationMetrics';
 import { StaggerView } from '../../components/StaggerView';
+import { OccupancyArcGauge } from '../../components/OccupancyArcGauge';
 import {
   formatCurrency,
   formatCurrencyCompact,
@@ -384,6 +385,24 @@ export function ManagerDashboardPanels({
           }
         />
       </div>
+
+      {/* Live occupancy arc gauge — updates with realtime/polled metrics */}
+      <PanelCard
+        title="Live occupancy"
+        subtitle="Current slot occupancy across your assigned facilities · updates live"
+        icon={Activity}
+        action={
+          <StatusPill tone={occupancyPercent > 85 ? 'rose' : occupancyPercent >= 71 ? 'amber' : 'accent'}>
+            {occupancyPercent}% occupied
+          </StatusPill>
+        }
+      >
+        <OccupancyArcGauge
+          occupied={occupiedSlots}
+          total={totalSlots}
+          available={availableSlots}
+        />
+      </PanelCard>
 
       {/* Live ANPR plate reads — refreshed by the 2 s poll */}
       <PanelCard

@@ -18,11 +18,11 @@ import { apiRequest } from '../../services/api';
 import { useToast } from '../../components/Toast';
 import {
   ActionButton,
-  EmptyState,
   MetricCard,
   SectionHeader,
   SurfaceCard,
 } from '../../components/ui/SlotixUI';
+import { RadarEmptyState } from '../../components/RadarEmptyState';
 import { MorphActionButton } from '../../components/MorphActionButton';
 import { RefreshParkingLane, useRefreshAnimation } from '../../components/RefreshParkingLane';
 import { GlassSelect } from '../../components/GlassSelect';
@@ -30,6 +30,8 @@ import { RollingNumber } from '../../components/RollingNumber';
 import { LiveOperationsClock } from '../dashboards/LiveOperationsClock';
 import { getLiveNowMs, syncLiveClockFromServer, useLiveNow } from '../../components/LiveStayDuration';
 import { StaggerView } from '../../components/StaggerView';
+import { CopperSkeleton } from '../../components/CopperSkeleton';
+import { PaymentMorphButton, type PaymentMorphPhase } from '../../components/PaymentMorph';
 import { formatDateTime } from '../../utils/format';
 import type { ManagerLocationOption } from './ManagerOpsPanels';
 import {
@@ -399,12 +401,23 @@ export function ManagerTimePanel({
   const [busy, setBusy] = useState<string | null>(null);
   const [payLaterTarget, setPayLaterTarget] = useState<PayLaterArrival | null>(null);
   const [payLaterMethod, setPayLaterMethod] = useState<PayLaterMethod>('cash');
+  const [payConfirmPhase, setPayConfirmPhase] = useState<PaymentMorphPhase>('idle');
+  const [activatedBookingRefs, setActivatedBookingRefs] = useState<Set<string>>(() => new Set());
   const [checkoutTarget, setCheckoutTarget] = useState<ActiveSessionRow | null>(null);
   const reduceMotion = useReducedMotion();
   const refreshLane = useRefreshAnimation();
 
   const loadBusyRef = useRef(false);
   const loadTokenRef = useRef(0);
+  const activationTimersRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(
+    () => () => {
+      for (const timer of activationTimersRef.current.values()) window.clearTimeout(timer);
+      activationTimersRef.current.clear();
+    },
+    []
+  );
 
   const load = useCallback(
     async (silent = false) => {
@@ -546,6 +559,7 @@ export function ManagerTimePanel({
   const openPayLater = (row: PayLaterArrival) => {
     if (busy) return;
     setPayLaterMethod('cash');
+    setPayConfirmPhase('idle');
     setPayLaterTarget(row);
   };
 
@@ -554,20 +568,47 @@ export function ManagerTimePanel({
     const target = payLaterTarget;
     const method = payLaterMethod;
     setBusy(`paylater-${target.id}`);
+    setPayConfirmPhase('confirming');
     try {
       await apiRequest(`/api/manager/ops/pay-later/${target.id}/confirm`, {
         method: 'POST',
         body: { method },
       });
+      if (!reduceMotion) {
+        setPayConfirmPhase('confirmed');
+        await new Promise((resolve) => window.setTimeout(resolve, 450));
+      }
+      setPayConfirmPhase('idle');
+      setPayLaterTarget(null);
       notify(
         `Payment confirmed in ${method.toUpperCase()}. Timer started for ${target.plateNumber}.`,
         'success'
       );
-      setPayLaterTarget(null);
       announceTimeMonitorChange();
       await load();
       onMutated?.();
+      if (!reduceMotion) {
+        const bookingRef = target.bookingRef;
+        setActivatedBookingRefs((prev) => {
+          const next = new Set(prev);
+          next.add(bookingRef);
+          return next;
+        });
+        const existing = activationTimersRef.current.get(bookingRef);
+        if (existing !== undefined) window.clearTimeout(existing);
+        const timer = window.setTimeout(() => {
+          activationTimersRef.current.delete(bookingRef);
+          setActivatedBookingRefs((prev) => {
+            if (!prev.has(bookingRef)) return prev;
+            const next = new Set(prev);
+            next.delete(bookingRef);
+            return next;
+          });
+        }, 950);
+        activationTimersRef.current.set(bookingRef, timer);
+      }
     } catch (error) {
+      setPayConfirmPhase('idle');
       notify(
         error instanceof Error ? error.message : 'Unable to confirm the payment.',
         'error'
@@ -631,11 +672,7 @@ export function ManagerTimePanel({
       </div>
 
       {loading && sessions.length === 0 && arrivals.length === 0 && (
-        <div
-          className="slotix-skeleton h-28 w-full rounded-xl"
-          role="status"
-          aria-label="Loading time monitoring"
-        />
+        <CopperSkeleton className="h-28 w-full rounded-xl" />
       )}
 
       <LiveClockHost
@@ -766,16 +803,39 @@ export function ManagerTimePanel({
           </div>
 
           {visibleArrivals.length === 0 ? (
-            <EmptyState
-              icon={Banknote}
-              title={loading ? 'Loading Pay Later bookings…' : 'No Pay Later booking is waiting'}
-              message="Pay Later reservations appear here as soon as a customer chooses to pay at the facility."
-            />
+            loading ? (
+              <div className="space-y-2.5">
+                {[0, 1].map((key) => (
+                  <CopperSkeleton key={key} className="h-[96px] w-full rounded-2xl" />
+                ))}
+              </div>
+            ) : (
+              <RadarEmptyState
+                icon={Banknote}
+                tone="copper"
+                title="All clear — zero Pending Pay Later items"
+                subtitle="Pay Later reservations appear here as soon as a customer chooses to pay at the facility."
+              />
+            )
           ) : (
-            <div className="space-y-2.5">
+            <motion.div layout className="space-y-2.5">
+              <AnimatePresence initial={false}>
               {visibleArrivals.map((row) => (
-                <div
+                <motion.div
                   key={row.id}
+                  layout={!reduceMotion}
+                  initial={reduceMotion ? false : { opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={
+                    reduceMotion
+                      ? { opacity: 0, transition: { duration: 0 } }
+                      : { opacity: 0, y: -10, transition: { duration: 0.18 } }
+                  }
+                  transition={
+                    reduceMotion
+                      ? { duration: 0 }
+                      : { type: 'spring', stiffness: 420, damping: 34, mass: 0.7 }
+                  }
                   className="relative overflow-hidden rounded-2xl border border-amber-500/20 bg-[linear-gradient(160deg,rgba(26,30,40,0.92),rgba(19,21,27,0.96))] p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] sm:p-4"
                 >
                   <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -823,9 +883,10 @@ export function ManagerTimePanel({
                       </ActionButton>
                     </div>
                   </div>
-                </div>
+                </motion.div>
               ))}
-            </div>
+              </AnimatePresence>
+            </motion.div>
           )}
         </section>
       )}
@@ -850,30 +911,53 @@ export function ManagerTimePanel({
           </div>
 
           {visibleSessions.length === 0 ? (
-            <EmptyState
-              icon={Timer}
-              title={
-                loading
-                  ? 'Loading active parking sessions…'
-                  : filter === 'overstay'
-                    ? 'No vehicle is overstaying'
+            loading ? (
+              <div className="space-y-2.5">
+                {[0, 1].map((key) => (
+                  <CopperSkeleton key={key} className="h-[108px] w-full rounded-2xl" />
+                ))}
+              </div>
+            ) : (
+              <RadarEmptyState
+                icon={Timer}
+                tone={filter === 'overstay' ? 'emerald' : 'copper'}
+                title={
+                  filter === 'overstay'
+                    ? 'All clear — no overstaying vehicles'
                     : filter === 'expiring'
-                      ? 'No vehicle is expiring soon'
-                      : 'No vehicle is inside right now'
-              }
-              message={
-                loading
-                  ? undefined
-                  : 'Active sessions from confirmed entries and Pay Later confirmations appear here with a live timer.'
-              }
-            />
+                      ? 'All clear — no vehicles are expiring soon'
+                      : 'All clear — zero active vehicles'
+                }
+                subtitle="Active sessions from confirmed entries and Pay Later confirmations appear here with a live timer."
+              />
+            )
           ) : (
-            <div className="space-y-2.5">
-              {visibleSessions.map(({ row }) => (
-                <article
+            <motion.div layout className="space-y-2.5">
+              <AnimatePresence initial={false}>
+              {visibleSessions.map(({ row }) => {
+                const isActivated =
+                  !reduceMotion && activatedBookingRefs.has(row.bookingRef);
+                return (
+                <motion.article
                   key={row.id}
+                  layout={!reduceMotion}
+                  initial={reduceMotion ? false : { opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={
+                    reduceMotion
+                      ? { opacity: 0, transition: { duration: 0 } }
+                      : { opacity: 0, y: -8, transition: { duration: 0.18 } }
+                  }
+                  transition={
+                    reduceMotion
+                      ? { duration: 0 }
+                      : { type: 'spring', stiffness: 420, damping: 34, mass: 0.7 }
+                  }
                   className="slotix-monitor-card relative rounded-2xl border border-white/[0.08] bg-[linear-gradient(160deg,rgba(26,30,40,0.92),rgba(19,21,27,0.96))] p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_16px_38px_-28px_rgba(0,0,0,0.95)] sm:p-4"
                 >
+                  {isActivated && (
+                    <span aria-hidden="true" className="slotix-arrival-ring" />
+                  )}
                   <LiveMonitorRing expectedExitTime={row.expectedExitTime} />
                   <div className="relative z-10 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                     <div className="min-w-0 space-y-1">
@@ -921,9 +1005,11 @@ export function ManagerTimePanel({
                       </ActionButton>
                     </div>
                   </div>
-                </article>
-              ))}
-            </div>
+                </motion.article>
+                );
+              })}
+              </AnimatePresence>
+            </motion.div>
           )}
         </section>
       )}
@@ -1010,16 +1096,14 @@ export function ManagerTimePanel({
               >
                 Cancel
               </ActionButton>
-              <ActionButton
-                size="sm"
-                disabled={Boolean(busy)}
+              <PaymentMorphButton
+                phase={payConfirmPhase}
+                idleLabel="Confirm Payment & Start Timer"
+                confirmingLabel="Confirming payment…"
+                confirmedLabel="Payment Confirmed"
+                disabled={Boolean(busy) && payConfirmPhase === 'idle'}
                 onClick={() => void confirmPayLater()}
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {busy === `paylater-${payLaterTarget.id}`
-                  ? 'Confirming…'
-                  : 'Confirm Payment & Start Timer'}
-              </ActionButton>
+              />
             </div>
           </MonitorDialog>
         )}

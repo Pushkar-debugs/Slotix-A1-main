@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   AlertCircle,
   Calendar,
@@ -22,6 +22,7 @@ import { useToast } from '../../components/Toast';
 import { UpiPaymentPanel } from '../../components/UpiPaymentPanel';
 import { SlideToPay } from '../../components/SlideToPay';
 import { DriveOffConfirm } from '../../components/DriveOffConfirm';
+import { PaymentSuccessOverlay } from '../../components/PaymentMorph';
 import { QrGatePassFrame, QrMetallicSheenLayer } from '../../components/QrGatePassVisuals';
 import { BookingRecord, ParkingLocation, Vehicle } from '../../types/slotix';
 import { MorphActionButton } from '../../components/MorphActionButton';
@@ -76,15 +77,25 @@ export function BookingModal({
   const { profile, signInWithGoogle } = useAuth();
   const { notify } = useToast();
 
+  const reducedMotion = useReducedMotion();
   const [step, setStep] = useState<'configure' | 'checkout' | 'paylater' | 'confirmed'>(
     'configure'
   );
   // Details under the drive-off stage fade in once the car parks the badge.
   const [confirmReveal, setConfirmReveal] = useState(false);
+  const [paymentMorph, setPaymentMorph] = useState(false);
+  const morphTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (step === 'confirmed' || step === 'paylater') setConfirmReveal(false);
   }, [step]);
+
+  useEffect(
+    () => () => {
+      if (morphTimerRef.current !== null) window.clearTimeout(morphTimerRef.current);
+    },
+    []
+  );
   // Pay Now keeps the Razorpay checkout; Pay Later collects the money at the desk.
   const [paymentMode, setPaymentMode] = useState<'now' | 'later'>('now');
   const [checkoutMethod, setCheckoutMethod] = useState<'razorpay' | 'upi'>('upi');
@@ -390,7 +401,6 @@ export function BookingModal({
         },
       });
       setPendingBooking(res.booking);
-      setStep('confirmed');
       try {
         const qr = await apiRequest<{ token: string; expiresAt: string }>(
           `/api/bookings/${res.booking.id}/qr-pass?purpose=entry`
@@ -407,6 +417,17 @@ export function BookingModal({
       }
       notify('Payment verified — your reservation is confirmed.', 'success');
       onCompleted();
+      if (reducedMotion) {
+        setStep('confirmed');
+      } else {
+        setPaymentMorph(true);
+        if (morphTimerRef.current !== null) window.clearTimeout(morphTimerRef.current);
+        morphTimerRef.current = window.setTimeout(() => {
+          morphTimerRef.current = null;
+          setPaymentMorph(false);
+          setStep('confirmed');
+        }, 620);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Payment verification failed.');
     } finally {
@@ -452,6 +473,7 @@ export function BookingModal({
   // Portal to <body>: the map shell uses transformed ancestors, and a fixed popup
   // inside them would paint under the app header.
   return createPortal(
+    <>
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -1179,7 +1201,9 @@ export function BookingModal({
           </div>
         )}
       </motion.div>
-    </motion.div>,
+    </motion.div>
+    <PaymentSuccessOverlay show={paymentMorph} label="Payment verified — opening gate pass…" />
+    </>,
     document.body
   );
 }

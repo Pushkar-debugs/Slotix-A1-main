@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowDownToLine,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Check,
+  CheckCircle2,
   Eye,
   Flag,
   ImageOff,
@@ -14,9 +16,11 @@ import {
   LogIn,
   LogOut,
   MapPin,
+  Pencil,
   RefreshCw,
   Search,
   ShieldAlert,
+  Sparkles,
   Timer,
   Trash2,
   X,
@@ -26,8 +30,11 @@ import { GlassDateRangePicker } from '../../components/GlassDateRangePicker';
 import { HoldToDelete } from '../../components/HoldToDelete';
 import { LiveStayDuration, syncLiveClockFromServer } from '../../components/LiveStayDuration';
 import { RollingNumber } from '../../components/RollingNumber';
+import { RadarEmptyState } from '../../components/RadarEmptyState';
 import { MetricCard } from '../../components/ui/SlotixUI';
 import { StaggerView } from '../../components/StaggerView';
+import { CopperSkeleton } from '../../components/CopperSkeleton';
+import { PaymentMorphButton, type PaymentMorphPhase } from '../../components/PaymentMorph';
 import { MorphActionButton } from '../../components/MorphActionButton';
 import { VehicleLogExportButton } from '../../components/VehicleLogExportButton';
 import { useToast } from '../../components/Toast';
@@ -59,13 +66,21 @@ interface LogbookEvent {
   cropPath: string;
   cropUrl: string | null;
   hasLocalCrop?: boolean;
+  plateText?: string;
   reviewStatus?: string;
   reviewNotes?: string;
+  originalPlateNumber?: string | null;
+  ocrReviewStatus?: string | null;
+  plateCorrectedBy?: number | null;
+  plateCorrectedByName?: string | null;
+  plateCorrectedAt?: string | null;
+  plateCorrectionNote?: string | null;
   matchStatus?: string;
   bayRef?: string;
   matchedBookingRef?: string;
   sessionId?: number | null;
   sourceSystem?: string;
+  orphanExit?: boolean;
 }
 
 type VisitStatus = 'inside' | 'exited' | 'orphan_exit';
@@ -100,12 +115,47 @@ interface LogbookSummary {
   exited: number;
   avgStaySeconds?: number | null;
   cropsSaved: number;
+  needsReviewCount?: number;
+}
+
+interface OpenInsideEntry {
+  locationId: number;
+  plate: string;
+  entryTime: string;
+}
+
+interface PlateReviewResponse {
+  ok: boolean;
+  event?: {
+    id: number;
+    plate: string;
+    plateText: string;
+    confidence: number;
+    originalPlateNumber?: string | null;
+    ocrReviewStatus?: string | null;
+    plateCorrectedByName?: string | null;
+    plateCorrectedAt?: string | null;
+    plateCorrectionNote?: string | null;
+  };
+  repairedVisit?: {
+    paired: boolean;
+    newlyPaired?: boolean;
+    status: VisitStatus;
+    matchedSide: 'entry' | 'exit';
+    pairedWith: 'entry' | 'exit' | null;
+    entryTime: string | null;
+    exitTime: string | null;
+    stayDuration: string | null;
+    stayDurationSeconds: number | null;
+  };
+  needsReviewCount?: number;
 }
 
 interface LogbookResponse {
   view?: 'paired' | 'raw';
   visits: LogbookVisit[];
   events?: LogbookRawEvent[];
+  openInside?: OpenInsideEntry[];
   summary: LogbookSummary;
   page: number;
   pageSize: number;
@@ -152,6 +202,69 @@ function confidencePct(value: number | null | undefined): string {
   return `${Math.round(num <= 1 ? num * 100 : num)}%`;
 }
 
+const NEEDS_REVIEW_THRESHOLD = 0.8;
+const PLATE_REASON_CHIPS = ['Night glare', 'Rain blur', 'Damaged plate'] as const;
+
+function normalizePlateInput(value: string | null | undefined): string {
+  return String(value ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+function eventPlateText(event: LogbookEvent | null | undefined): string {
+  if (!event) return '';
+  const raw = event.plateText || (event as LogbookRawEvent).plate || '';
+  return normalizePlateInput(raw) || raw.toUpperCase();
+}
+
+function isLowConfidenceEvent(event: LogbookEvent | null | undefined): boolean {
+  if (!event) return false;
+  const conf = Number(event.confidence ?? 0);
+  const normalized = conf > 1 ? conf / 100 : conf;
+  return normalized < NEEDS_REVIEW_THRESHOLD;
+}
+
+function isUnreviewedEvent(event: LogbookEvent | null | undefined): boolean {
+  return (event?.ocrReviewStatus || 'unreviewed') === 'unreviewed';
+}
+
+function needsReviewEvent(event: LogbookEvent | null | undefined): boolean {
+  return isLowConfidenceEvent(event) && isUnreviewedEvent(event);
+}
+
+function plateEditDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  const rows = a.length + 1;
+  const cols = b.length + 1;
+  let prev = Array.from({ length: cols }, (_, index) => index);
+  for (let i = 1; i < rows; i += 1) {
+    const curr = new Array<number>(cols);
+    curr[0] = i;
+    for (let j = 1; j < cols; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    prev = curr;
+  }
+  return prev[cols - 1];
+}
+
+function pickReviewTargetEvent(
+  selection: ModalSelection
+): LogbookEvent | null {
+  if (selection.kind === 'raw') return selection.event;
+  const { visit } = selection;
+  const events = [visit.entry, visit.exit].filter((item): item is LogbookEvent => item !== null);
+  if (visit.status === 'orphan_exit' && visit.exit) return visit.exit;
+  const lowConfidence = events.find((event) => needsReviewEvent(event));
+  if (lowConfidence) return lowConfidence;
+  const audited = events.find(
+    (event) => event.ocrReviewStatus === 'corrected' || event.ocrReviewStatus === 'verified'
+  );
+  return audited ?? events[0] ?? null;
+}
+
 function startOfDayIso(date: Date): string {
   const copy = new Date(date);
   copy.setHours(0, 0, 0, 0);
@@ -186,6 +299,17 @@ function shouldIgnoreRowActivation(target: EventTarget | null): boolean {
   return Boolean(target.closest('button, a, input, select, textarea, [data-no-row-click]'));
 }
 
+function pickPrimaryCropEvent(
+  entry: LogbookEvent | null,
+  exit: LogbookEvent | null
+): LogbookEvent | null {
+  const hasCrop = (event: LogbookEvent | null) =>
+    Boolean(event && (event.cropUrl || event.cropPath || event.hasLocalCrop));
+  if (hasCrop(entry)) return entry;
+  if (hasCrop(exit)) return exit;
+  return entry ?? exit;
+}
+
 function CropThumb({
   event,
   label,
@@ -210,10 +334,10 @@ function CropThumb({
         loading="lazy"
         decoding="async"
         onError={() => setFailed(true)}
-        className="h-10 w-[72px] rounded-md border border-white/[0.08] bg-[#0f1117] object-cover"
+        className="block h-10 w-[72px] bg-[#0f1117] object-cover"
       />
     ) : (
-      <span className="flex h-10 w-[72px] items-center justify-center rounded-md border border-dashed border-white/[0.1] bg-[#0f1117] text-[#526074]">
+      <span className="flex h-10 w-[72px] items-center justify-center border border-dashed border-white/[0.1] bg-[#0f1117] text-[#526074]">
         <ImageOff className="h-3.5 w-3.5" aria-hidden="true" />
       </span>
     );
@@ -226,7 +350,7 @@ function CropThumb({
         eventClick.stopPropagation();
         onClick();
       }}
-      className="cursor-pointer"
+      className="block h-10 w-[72px] cursor-pointer"
       aria-label={`Open ${label.toLowerCase()} crop`}
     >
       {content}
@@ -373,6 +497,7 @@ export function VehicleLogbookPanel({
   const [customTo, setCustomTo] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
   const [confidence, setConfidence] = useState<ConfidenceFilter>('all');
+  const [reviewOnly, setReviewOnly] = useState(false);
   const [locationId, setLocationId] = useState<number | null>(null);
   const [page, setPage] = useState(1);
   const [refreshToken, setRefreshToken] = useState(0);
@@ -385,6 +510,15 @@ export function VehicleLogbookPanel({
   const [selection, setSelection] = useState<ModalSelection | null>(null);
   const [flagNote, setFlagNote] = useState('');
   const [flagging, setFlagging] = useState(false);
+  const [autoFocusReview, setAutoFocusReview] = useState(false);
+  const [plateTargetId, setPlateTargetId] = useState<number | null>(null);
+  const [plateDraft, setPlateDraft] = useState('');
+  const [plateNote, setPlateNote] = useState('');
+  const [plateSaving, setPlateSaving] = useState(false);
+  const [platePhase, setPlatePhase] = useState<PaymentMorphPhase>('idle');
+  const plateInputRef = useRef<HTMLInputElement | null>(null);
+  const platePhaseTimerRef = useRef<number | null>(null);
+  const preserveReviewRef = useRef<number | null>(null);
 
   const [deletingKeys, setDeletingKeys] = useState<Set<string>>(() => new Set());
   const [deletingEventIds, setDeletingEventIds] = useState<Set<number>>(() => new Set());
@@ -412,6 +546,7 @@ export function VehicleLogbookPanel({
     customTo,
     status,
     confidence,
+    reviewOnly,
     locationId,
     profile?.uid,
     canDeleteLogbook,
@@ -443,13 +578,14 @@ export function VehicleLogbookPanel({
   useEffect(() => {
     return () => {
       if (refetchTimerRef.current !== null) window.clearTimeout(refetchTimerRef.current);
+      if (platePhaseTimerRef.current !== null) window.clearTimeout(platePhaseTimerRef.current);
     };
   }, []);
 
   // Reset to page 1 when any filter or view changes.
   useEffect(() => {
     setPage(1);
-  }, [view, debouncedSearch, range, customFrom, customTo, status, confidence, locationId]);
+  }, [view, debouncedSearch, range, customFrom, customTo, status, confidence, reviewOnly, locationId]);
 
   const bounds = useMemo(() => {
     const now = new Date();
@@ -483,10 +619,11 @@ export function VehicleLogbookPanel({
         if (bounds.toIso) params.set('to', bounds.toIso);
         if (status !== 'all') params.set('status', status);
         if (confidence !== 'all') params.set('confidence', confidence);
+        if (reviewOnly) params.set('review', 'needs');
         if (locationId) params.set('locationId', String(locationId));
         if (refreshToken > 0) params.set('r', String(refreshToken));
         const res = await apiRequest<LogbookResponse>(`/api/vehicle-logbook?${params.toString()}`);
-        if (seq !== requestSeq.current) return;
+        if (seq !== requestSeq.current) return null;
         const slices: Array<LogbookEvent | null | undefined> = [];
         for (const visit of res.visits ?? []) {
           slices.push(visit.entry, visit.exit);
@@ -498,16 +635,18 @@ export function VehicleLogbookPanel({
         syncLiveClockFromServer(res.serverTime);
         setData(res);
         if (res.page !== page) setPage(res.page);
+        return res;
       } catch (err) {
-        if (seq !== requestSeq.current) return;
+        if (seq !== requestSeq.current) return null;
         if (!options.silent) {
           setError(err instanceof Error ? err.message : 'Unable to load the vehicle logbook.');
         }
+        return null;
       } finally {
         if (seq === requestSeq.current && !options.silent) setLoading(false);
       }
     },
-    [view, page, debouncedSearch, bounds.fromIso, bounds.toIso, status, confidence, locationId, refreshToken]
+    [view, page, debouncedSearch, bounds.fromIso, bounds.toIso, status, confidence, reviewOnly, locationId, refreshToken]
   );
 
   useEffect(() => {
@@ -578,14 +717,57 @@ export function VehicleLogbookPanel({
     return () => window.removeEventListener('keydown', onKey);
   }, [selection]);
 
-  const openVisit = (visit: LogbookVisit) => {
+  // Reset the OCR review draft whenever a different record opens.
+  const activeSelectionKey = selection
+    ? selection.kind === 'paired'
+      ? `paired:${selection.visit.key}`
+      : `raw:${selection.event.id}`
+    : '';
+  useEffect(() => {
+    if (!selection) {
+      setPlateTargetId(null);
+      setPlateDraft('');
+      setPlateNote('');
+      setPlatePhase('idle');
+      setAutoFocusReview(false);
+      return;
+    }
+    const target = pickReviewTargetEvent(selection);
+    if (target && preserveReviewRef.current === target.id) {
+      preserveReviewRef.current = null;
+      setPlateTargetId(target.id);
+      setPlateDraft(eventPlateText(target));
+      return;
+    }
+    setPlateTargetId(target?.id ?? null);
+    setPlateDraft(eventPlateText(target));
+    setPlateNote(target?.plateCorrectionNote || '');
+    setPlatePhase('idle');
+  }, [activeSelectionKey]);
+
+  // 1-click Review pill: focus the OCR fix input when the modal opens.
+  useEffect(() => {
+    if (!selection || !autoFocusReview) return;
+    const timer = window.setTimeout(() => {
+      plateInputRef.current?.focus();
+      plateInputRef.current?.select();
+      setAutoFocusReview(false);
+    }, 70);
+    return () => window.clearTimeout(timer);
+  }, [selection, autoFocusReview, plateTargetId]);
+
+  const openVisit = (visit: LogbookVisit, options?: { focusReview?: boolean }) => {
+    preserveReviewRef.current = null;
     setSelection({ kind: 'paired', visit });
     setFlagNote('');
+    setAutoFocusReview(Boolean(options?.focusReview));
   };
 
-  const openRawEvent = (event: LogbookRawEvent) => {
+  const openRawEvent = (event: LogbookRawEvent, options?: { focusReview?: boolean }) => {
+    preserveReviewRef.current = null;
     setSelection({ kind: 'raw', event });
     setFlagNote('');
+    setAutoFocusReview(Boolean(options?.focusReview));
   };
 
   const executeDelete = useCallback(
@@ -865,6 +1047,7 @@ export function VehicleLogbookPanel({
             q: debouncedSearch,
             status,
             confidence,
+            review: reviewOnly ? 'needs' : '',
             locationId,
             from: bounds.fromIso,
             to: bounds.toIso,
@@ -904,6 +1087,7 @@ export function VehicleLogbookPanel({
       debouncedSearch,
       status,
       confidence,
+      reviewOnly,
       locationId,
       bounds.fromIso,
       bounds.toIso,
@@ -989,6 +1173,7 @@ export function VehicleLogbookPanel({
               q: debouncedSearch,
               status,
               confidence,
+              review: reviewOnly ? 'needs' : '',
               locationId,
               from: bounds.fromIso,
               to: bounds.toIso,
@@ -1056,6 +1241,7 @@ export function VehicleLogbookPanel({
     debouncedSearch,
     status,
     confidence,
+    reviewOnly,
     locationId,
     bounds.fromIso,
     bounds.toIso,
@@ -1087,6 +1273,102 @@ export function VehicleLogbookPanel({
     }
   };
 
+  const savePlateReview = async (mode: 'correct' | 'verify', overridePlate?: string) => {
+    const targetEvent = plateTargetEvent;
+    if (!targetEvent || plateSaving || !selection) return;
+    const submittedPlate = normalizePlateInput(overridePlate ?? plateDraft);
+    if (mode === 'correct' && (submittedPlate.length < 4 || submittedPlate.length > 12)) {
+      notify('Plate must contain 4 to 12 letters or digits.', 'error');
+      return;
+    }
+    setPlateSaving(true);
+    setPlatePhase('confirming');
+    try {
+      const res = await apiRequest<PlateReviewResponse>(
+        `/api/vehicle-logbook/events/${targetEvent.id}/plate`,
+        {
+          method: 'PATCH',
+          body: {
+            mode,
+            ...(mode === 'correct' ? { plateNumber: submittedPlate } : {}),
+            note: plateNote.trim().slice(0, 140),
+          },
+        }
+      );
+      const fixedPlate =
+        normalizePlateInput(res.event?.plate || submittedPlate) || eventPlateText(targetEvent);
+      setPlateDraft(fixedPlate);
+      setPlatePhase('confirmed');
+
+      const repaired = res.repairedVisit;
+      let message: string;
+      if (mode === 'verify') {
+        message = `AI plate read confirmed${fixedPlate ? ` for ${fixedPlate}` : ''} — removed from Needs Review`;
+      } else if (repaired?.paired && repaired.newlyPaired && repaired.pairedWith) {
+        const side = repaired.pairedWith === 'entry' ? 'Entry' : 'Exit';
+        message = `Plate fixed to ${fixedPlate} — automatically paired with ${side} (Stay: ${repaired.stayDuration || '—'})`;
+      } else {
+        message = 'Plate updated & logged in audit trail';
+      }
+      notify(message, 'success');
+
+      window.dispatchEvent(
+        new CustomEvent('slotix:cctv-events-changed', {
+          detail: { source: 'logbook-plate-fix', eventId: targetEvent.id },
+        })
+      );
+      window.dispatchEvent(new CustomEvent('slotix:telemetry-sync'));
+
+      const refreshed = await fetchLogbook({ silent: true });
+      if (refreshed) {
+        preserveReviewRef.current = targetEvent.id;
+        if (selection.kind === 'paired') {
+          const updatedVisit =
+            refreshed.visits.find(
+              (visit) => visit.entry?.id === targetEvent.id || visit.exit?.id === targetEvent.id
+            ) ?? refreshed.visits.find((visit) => visit.key === selection.visit.key);
+          if (updatedVisit) {
+            setSelection({ kind: 'paired', visit: updatedVisit });
+            const nextTarget =
+              updatedVisit.entry?.id === targetEvent.id
+                ? updatedVisit.entry
+                : updatedVisit.exit?.id === targetEvent.id
+                  ? updatedVisit.exit
+                  : null;
+            if (nextTarget) {
+              setPlateTargetId(nextTarget.id);
+              setPlateDraft(eventPlateText(nextTarget));
+            }
+          } else {
+            setSelection(null);
+          }
+        } else {
+          const updatedEvent = (refreshed.events ?? []).find((event) => event.id === targetEvent.id);
+          if (updatedEvent) {
+            setSelection({ kind: 'raw', event: updatedEvent });
+            setPlateDraft(eventPlateText(updatedEvent));
+          } else {
+            setSelection(null);
+          }
+        }
+      }
+
+      if (platePhaseTimerRef.current !== null) window.clearTimeout(platePhaseTimerRef.current);
+      platePhaseTimerRef.current = window.setTimeout(
+        () => {
+          platePhaseTimerRef.current = null;
+          setPlatePhase('idle');
+        },
+        reducedMotion ? 0 : 1100
+      );
+    } catch (err) {
+      setPlatePhase('idle');
+      notify(err instanceof Error ? err.message : 'Unable to update this plate.', 'error');
+    } finally {
+      setPlateSaving(false);
+    }
+  };
+
   const handleExportCsv = async () => {
     if (exportingCsv) return;
     setExportingCsv(true);
@@ -1098,6 +1380,7 @@ export function VehicleLogbookPanel({
       if (bounds.toIso) params.set('to', bounds.toIso);
       if (status !== 'all') params.set('status', status);
       if (confidence !== 'all') params.set('confidence', confidence);
+      if (reviewOnly) params.set('review', 'needs');
       if (locationId) params.set('locationId', String(locationId));
 
       const res = await apiRequest<{
@@ -1124,6 +1407,10 @@ export function VehicleLogbookPanel({
           'Confidence',
           'Review Status',
           'Match Status',
+          'Original AI Plate',
+          'OCR Review Status',
+          'Corrected By',
+          'Correction Note',
         ]);
         for (const item of list) {
           csvRows.push([
@@ -1137,6 +1424,10 @@ export function VehicleLogbookPanel({
             confidencePct(item.confidence),
             item.reviewStatus || '—',
             item.matchStatus || '—',
+            item.originalPlateNumber || '—',
+            item.ocrReviewStatus || 'unreviewed',
+            item.plateCorrectedByName || '—',
+            item.plateCorrectionNote || '—',
           ]);
         }
       } else {
@@ -1157,8 +1448,21 @@ export function VehicleLogbookPanel({
           'Entry Confidence',
           'Exit Confidence',
           'Status',
+          'Original AI Plate',
+          'OCR Review Status',
+          'Corrected By',
+          'Correction Note',
         ]);
         for (const visit of list) {
+          const auditEvent =
+            [visit.exit, visit.entry].find(
+              (event) =>
+                event &&
+                (event.originalPlateNumber ||
+                  (event.ocrReviewStatus && event.ocrReviewStatus !== 'unreviewed'))
+            ) ??
+            visit.entry ??
+            visit.exit;
           const entryMs = visit.entry ? new Date(visit.entry.time).getTime() : NaN;
           const exitMs = visit.exit ? new Date(visit.exit.time).getTime() : NaN;
           const stay =
@@ -1179,6 +1483,10 @@ export function VehicleLogbookPanel({
             visit.entry ? confidencePct(visit.entry.confidence) : '—',
             visit.exit ? confidencePct(visit.exit.confidence) : '—',
             statusMeta(visit.status).label,
+            auditEvent?.originalPlateNumber || '—',
+            auditEvent?.ocrReviewStatus || 'unreviewed',
+            auditEvent?.plateCorrectedByName || '—',
+            auditEvent?.plateCorrectionNote || '—',
           ]);
         }
       }
@@ -1213,7 +1521,7 @@ export function VehicleLogbookPanel({
     }
   };
 
-  const summary = data?.summary ?? { totalVisits: 0, inside: 0, exited: 0, cropsSaved: 0 };
+  const summary = data?.summary ?? { totalVisits: 0, inside: 0, exited: 0, cropsSaved: 0, needsReviewCount: 0 };
   const visits = data?.visits ?? [];
   const rawEvents = data?.events ?? [];
   const pageSize = data?.pageSize ?? 25;
@@ -1289,6 +1597,60 @@ export function VehicleLogbookPanel({
       : selection?.kind === 'raw' && selection.event.eventType === 'vehicle_exit'
         ? selection.event
         : null;
+  const modalPrimaryCropEvent =
+    selection?.kind === 'paired'
+      ? pickPrimaryCropEvent(selection.visit.entry, selection.visit.exit)
+      : selection?.kind === 'raw'
+        ? selection.event
+        : null;
+  const modalCropLayoutId =
+    selection?.kind === 'paired'
+      ? `logbook-crop-visit-${selection.visit.key}`
+      : selection?.kind === 'raw'
+        ? `logbook-crop-raw-${selection.event.id}`
+        : undefined;
+  const cropSpringTransition = reducedMotion
+    ? ({ duration: 0 } as const)
+    : ({ type: 'spring', stiffness: 380, damping: 32, mass: 0.8 } as const);
+
+  const reviewableEvents = [modalEntryEvent, modalExitEvent].filter(
+    (event): event is LogbookEvent => event !== null
+  );
+  const plateTargetEvent = reviewableEvents.find((event) => event.id === plateTargetId) ?? null;
+  const plateTargetLocationId =
+    selection?.kind === 'paired'
+      ? selection.visit.locationId
+      : selection?.kind === 'raw'
+        ? selection.event.locationId
+        : null;
+  const plateTargetIsOrphan =
+    selection?.kind === 'paired' && selection.visit.status === 'orphan_exit'
+      ? selection.visit.exit?.id === plateTargetEvent?.id
+      : Boolean(plateTargetEvent?.orphanExit);
+  const plateDraftNormalized = normalizePlateInput(plateDraft);
+  const plateSuggestions =
+    plateTargetEvent &&
+    plateDraftNormalized.length >= 3 &&
+    (plateTargetIsOrphan || isLowConfidenceEvent(plateTargetEvent))
+      ? (data?.openInside ?? [])
+          .filter((entry) => {
+            if (entry.locationId !== plateTargetLocationId) return false;
+            const plate = normalizePlateInput(entry.plate);
+            if (!plate || plate === plateDraftNormalized) return false;
+            const dist = plateEditDistance(plate, plateDraftNormalized);
+            return dist >= 1 && dist <= 2;
+          })
+          .slice(0, 3)
+      : [];
+  const showVerifyButton =
+    plateTargetEvent !== null &&
+    isLowConfidenceEvent(plateTargetEvent) &&
+    isUnreviewedEvent(plateTargetEvent);
+  const showAuditStrip =
+    plateTargetEvent !== null &&
+    (Boolean(plateTargetEvent.originalPlateNumber) ||
+      plateTargetEvent.ocrReviewStatus === 'corrected' ||
+      plateTargetEvent.ocrReviewStatus === 'verified');
 
   const modalBusy = useMemo(() => {
     if (!selection) return false;
@@ -1322,6 +1684,7 @@ export function VehicleLogbookPanel({
       : 0;
 
   return (
+    <LayoutGroup>
     <StaggerView className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
@@ -1575,6 +1938,24 @@ export function VehicleLogbookPanel({
           <option value="low">Low (&lt;75%)</option>
         </GlassSelect>
 
+        <button
+          type="button"
+          onClick={() => setReviewOnly((prev) => !prev)}
+          aria-pressed={reviewOnly}
+          title="Show unreviewed detections under 80% confidence and Orphan Exit rows"
+          className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium slotix-transition cursor-pointer ${
+            reviewOnly
+              ? 'border-amber-500/55 bg-amber-500/15 text-amber-200'
+              : 'border-amber-500/25 bg-amber-500/[0.06] text-amber-300/90 hover:border-amber-500/45 hover:text-amber-200'
+          }`}
+        >
+          <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+          <span>Needs Review (&lt;80%)</span>
+          <span className="rounded-full border border-amber-500/30 bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-bold tabular-nums text-amber-200">
+            {summary.needsReviewCount ?? 0}
+          </span>
+        </button>
+
         {locations.length > 0 && (
           <GlassSelect
             aria-label="Facility"
@@ -1631,8 +2012,8 @@ export function VehicleLogbookPanel({
                 {loading && visits.length === 0 ? (
                   Array.from({ length: 6 }).map((_, index) => (
                     <tr key={`skeleton-${index}`} className="border-b border-white/[0.05]">
-                      <td colSpan={pairedColCount} className="px-3 py-3">
-                        <div className="h-8 animate-pulse rounded-lg bg-white/[0.04]" />
+                      <td colSpan={pairedColCount} className="px-3 py-2.5">
+                        <CopperSkeleton className="h-10 w-full rounded-lg" />
                       </td>
                     </tr>
                   ))
@@ -1653,14 +2034,13 @@ export function VehicleLogbookPanel({
                         .filter((name): name is string => Boolean(name))
                         .filter((name, idx, arr) => arr.indexOf(name) === idx)
                         .join(' / ') || '—';
-                      const primaryCropEvent =
-                        visit.entry &&
-                        (visit.entry.cropUrl || visit.entry.cropPath || visit.entry.hasLocalCrop)
-                          ? visit.entry
-                          : visit.exit &&
-                              (visit.exit.cropUrl || visit.exit.cropPath || visit.exit.hasLocalCrop)
-                            ? visit.exit
-                            : visit.entry ?? visit.exit;
+                      const primaryCropEvent = pickPrimaryCropEvent(visit.entry, visit.exit);
+                      const cropLayoutId =
+                        reducedMotion ||
+                        (selection !== null &&
+                          (selection.kind !== 'paired' || selection.visit.key !== visit.key))
+                          ? undefined
+                          : `logbook-crop-visit-${visit.key}`;
                       const visitIds = [visit.entry?.id, visit.exit?.id].filter(
                         (id): id is number => typeof id === 'number'
                       );
@@ -1674,6 +2054,23 @@ export function VehicleLogbookPanel({
                       const deleteAria = hasBoth
                         ? `Hold to delete paired visit for ${visit.plate}. Removes both paired ENTRY and EXIT scan rows and crops.`
                         : `Hold to delete ${visit.entry ? 'entry' : 'exit'} record for ${visit.plate}.`;
+                      const needsReviewRow =
+                        visit.status === 'orphan_exit' ||
+                        needsReviewEvent(visit.entry) ||
+                        needsReviewEvent(visit.exit);
+                      const correctedEvent =
+                        visit.entry?.ocrReviewStatus === 'corrected'
+                          ? visit.entry
+                          : visit.exit?.ocrReviewStatus === 'corrected'
+                            ? visit.exit
+                            : null;
+                      const verifiedEvent = correctedEvent
+                        ? null
+                        : visit.entry?.ocrReviewStatus === 'verified'
+                          ? visit.entry
+                          : visit.exit?.ocrReviewStatus === 'verified'
+                            ? visit.exit
+                            : null;
 
                       return (
                         <motion.tr
@@ -1698,18 +2095,57 @@ export function VehicleLogbookPanel({
                         >
                           <td className={tdWrapClass}>
                             <motion.div variants={cellCollapseVariants} className="py-2.5">
-                              <CropThumb
-                                event={primaryCropEvent}
-                                label={visit.plate}
-                                onClick={() => openVisit(visit)}
-                              />
+                              <motion.div
+                                layoutId={cropLayoutId}
+                                transition={cropSpringTransition}
+                                className="inline-block h-10 w-[72px] shrink-0 rounded-md"
+                              >
+                                <div className="logbook-crop-thumb h-10 w-[72px] overflow-hidden rounded-md border border-white/[0.08] bg-[#0f1117]">
+                                  <CropThumb
+                                    event={primaryCropEvent}
+                                    label={visit.plate}
+                                    onClick={() => openVisit(visit)}
+                                  />
+                                </div>
+                              </motion.div>
                             </motion.div>
                           </td>
                           <td className={tdWrapClass}>
                             <motion.div variants={cellCollapseVariants} className="py-2.5">
-                              <span className="font-mono text-[12px] font-semibold tracking-wide text-[#f8fafc]">
-                                {visit.plate}
-                              </span>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="font-mono text-[12px] font-semibold tracking-wide text-[#f8fafc]">
+                                  {visit.plate}
+                                </span>
+                                {needsReviewRow && (
+                                  <button
+                                    type="button"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      openVisit(visit, { focusReview: true });
+                                    }}
+                                    title="Open OCR review and fix this plate"
+                                    className="inline-flex items-center gap-0.5 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+                                  >
+                                    Review
+                                  </button>
+                                )}
+                                {correctedEvent && (
+                                  <span
+                                    title={`AI raw: ${correctedEvent.originalPlateNumber || eventPlateText(correctedEvent) || '—'} → Fixed by ${correctedEvent.plateCorrectedByName || 'staff'}`}
+                                    className="inline-flex items-center rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-emerald-300"
+                                  >
+                                    Edited
+                                  </span>
+                                )}
+                                {verifiedEvent && (
+                                  <span
+                                    title={`Verified by ${verifiedEvent.plateCorrectedByName || 'staff'}`}
+                                    className="inline-flex items-center text-emerald-400/80"
+                                  >
+                                    <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                                  </span>
+                                )}
+                              </div>
                             </motion.div>
                           </td>
                           <td className={tdWrapClass}>
@@ -1839,8 +2275,8 @@ export function VehicleLogbookPanel({
                 {loading && rawEvents.length === 0 ? (
                   Array.from({ length: 6 }).map((_, index) => (
                     <tr key={`raw-skeleton-${index}`} className="border-b border-white/[0.05]">
-                      <td colSpan={rawColCount} className="px-3 py-3">
-                        <div className="h-8 animate-pulse rounded-lg bg-white/[0.04]" />
+                      <td colSpan={rawColCount} className="px-3 py-2.5">
+                        <CopperSkeleton className="h-10 w-full rounded-lg" />
                       </td>
                     </tr>
                   ))
@@ -1855,6 +2291,9 @@ export function VehicleLogbookPanel({
                       const deleteAria = `Hold to delete single ${
                         raw.eventType === 'vehicle_exit' ? 'EXIT' : 'ENTRY'
                       } scan for ${raw.plate}`;
+                      const rawNeedsReview = needsReviewEvent(raw) || Boolean(raw.orphanExit);
+                      const rawCorrected = raw.ocrReviewStatus === 'corrected';
+                      const rawVerified = !rawCorrected && raw.ocrReviewStatus === 'verified';
 
                       return (
                         <motion.tr
@@ -1879,9 +2318,40 @@ export function VehicleLogbookPanel({
                         >
                           <td className={tdWrapClass}>
                             <motion.div variants={cellCollapseVariants} className="py-2.5">
-                              <span className="font-mono text-[12px] font-semibold tracking-wide text-[#f8fafc]">
-                                {raw.plate}
-                              </span>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="font-mono text-[12px] font-semibold tracking-wide text-[#f8fafc]">
+                                  {raw.plate}
+                                </span>
+                                {rawNeedsReview && (
+                                  <button
+                                    type="button"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      openRawEvent(raw, { focusReview: true });
+                                    }}
+                                    title="Open OCR review and fix this plate"
+                                    className="inline-flex items-center gap-0.5 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+                                  >
+                                    Review
+                                  </button>
+                                )}
+                                {rawCorrected && (
+                                  <span
+                                    title={`AI raw: ${raw.originalPlateNumber || eventPlateText(raw) || '—'} → Fixed by ${raw.plateCorrectedByName || 'staff'}`}
+                                    className="inline-flex items-center rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-emerald-300"
+                                  >
+                                    Edited
+                                  </span>
+                                )}
+                                {rawVerified && (
+                                  <span
+                                    title={`Verified by ${raw.plateCorrectedByName || 'staff'}`}
+                                    className="inline-flex items-center text-emerald-400/80"
+                                  >
+                                    <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                                  </span>
+                                )}
+                              </div>
                             </motion.div>
                           </td>
                           <td className={tdWrapClass}>
@@ -1895,11 +2365,25 @@ export function VehicleLogbookPanel({
                           </td>
                           <td className={tdWrapClass}>
                             <motion.div variants={cellCollapseVariants} className="py-2.5">
-                              <CropThumb
-                                event={raw}
-                                label={typeBadge.label}
-                                onClick={() => openRawEvent(raw)}
-                              />
+                              <motion.div
+                                layoutId={
+                                  reducedMotion ||
+                                  (selection !== null &&
+                                    (selection.kind !== 'raw' || selection.event.id !== raw.id))
+                                    ? undefined
+                                    : `logbook-crop-raw-${raw.id}`
+                                }
+                                transition={cropSpringTransition}
+                                className="inline-block h-10 w-[72px] shrink-0 rounded-md"
+                              >
+                                <div className="logbook-crop-thumb h-10 w-[72px] overflow-hidden rounded-md border border-white/[0.08] bg-[#0f1117]">
+                                  <CropThumb
+                                    event={raw}
+                                    label={typeBadge.label}
+                                    onClick={() => openRawEvent(raw)}
+                                  />
+                                </div>
+                              </motion.div>
                             </motion.div>
                           </td>
                           <td className={tdWrapClass}>
@@ -1980,16 +2464,23 @@ export function VehicleLogbookPanel({
         {!loading &&
           ((view === 'paired' && visits.length === 0) || (view === 'raw' && rawEvents.length === 0)) &&
           !error && (
-            <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
-              <ImageOff className="h-6 w-6 text-[#526074]" aria-hidden="true" />
-              <p className="text-xs font-medium text-[#cbd5e1]">
-                {view === 'paired'
-                  ? 'No vehicle visits match these filters.'
-                  : 'No raw entry/exit events match these filters.'}
-              </p>
-              <p className="text-[11px] text-[#64748b]">
-                Try a wider date range, clear the search, or pick All Facilities.
-              </p>
+            <div className="p-4">
+              <RadarEmptyState
+                icon={ImageOff}
+                tone={reviewOnly ? 'emerald' : 'copper'}
+                title={
+                  reviewOnly
+                    ? 'All plates verified — zero low-confidence alerts'
+                    : view === 'paired'
+                      ? 'No vehicle visits match these filters.'
+                      : 'No raw entry/exit events match these filters.'
+                }
+                subtitle={
+                  reviewOnly
+                    ? 'Every scan has been reviewed, corrected, or verified. Clear the Needs Review filter to see the full logbook.'
+                    : 'Try a wider date range, clear the search, or pick All Facilities.'
+                }
+              />
             </div>
           )}
 
@@ -2159,9 +2650,20 @@ export function VehicleLogbookPanel({
                           </span>
                         )}
                       </div>
-                      <div className="mt-2 flex h-40 items-center justify-center overflow-hidden rounded-lg border border-white/[0.06] bg-[#11141b]">
+                      <motion.div
+                        layoutId={
+                          !reducedMotion &&
+                          event !== null &&
+                          modalPrimaryCropEvent !== null &&
+                          event.id === modalPrimaryCropEvent.id
+                            ? modalCropLayoutId
+                            : undefined
+                        }
+                        transition={cropSpringTransition}
+                        className="mt-2 flex h-40 items-center justify-center overflow-hidden rounded-lg border border-white/[0.06] bg-[#11141b]"
+                      >
                         <ModalCropPreview event={event} label={label} plate={plateLabel} />
-                      </div>
+                      </motion.div>
                       {event ? (
                         <dl className="mt-2.5 space-y-1 text-[11px]">
                           <div className="flex justify-between gap-2">
@@ -2212,6 +2714,195 @@ export function VehicleLogbookPanel({
                   );
                 })}
               </div>
+
+              {plateTargetEvent && (
+                <div className="mt-4 rounded-xl border border-[#e07a5f]/25 bg-[#0b0d12] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#f8fafc]">
+                      <Pencil className="h-3.5 w-3.5 text-[#f28c6b]" aria-hidden="true" />
+                      OCR Review &amp; Correction
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {reviewableEvents.length > 1 &&
+                        reviewableEvents.map((event) => {
+                          const label = event.id === modalEntryEvent?.id ? 'Entry' : 'Exit';
+                          const active = event.id === plateTargetEvent.id;
+                          return (
+                            <button
+                              key={event.id}
+                              type="button"
+                              disabled={plateSaving}
+                              onClick={() => {
+                                setPlateTargetId(event.id);
+                                setPlateDraft(eventPlateText(event));
+                                setPlateNote(event.plateCorrectionNote || '');
+                                setPlatePhase('idle');
+                              }}
+                              aria-pressed={active}
+                              className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold cursor-pointer disabled:opacity-50 ${
+                                active
+                                  ? 'border-[#e07a5f]/55 bg-[#e07a5f]/15 text-[#f28c6b]'
+                                  : 'border-white/[0.08] bg-[#13151b] text-[#94a3b8] hover:text-[#f8fafc]'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      <span className="rounded border border-white/[0.08] px-1.5 py-0.5 text-[10px] tabular-nums text-[#94a3b8]">
+                        {confidencePct(plateTargetEvent.confidence)} confidence
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    <input
+                      ref={plateInputRef}
+                      value={plateDraft}
+                      onChange={(event) => setPlateDraft(normalizePlateInput(event.target.value))}
+                      maxLength={12}
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="e.g. MH12AB1234"
+                      aria-label="Corrected plate number"
+                      className="h-11 min-w-[200px] flex-1 rounded-lg border border-white/[0.1] bg-[#0f1117] px-3 font-mono text-lg font-bold tracking-wide tabular-nums text-[#f8fafc] placeholder:text-[#475569] outline-none focus-visible:border-[#e07a5f] focus-visible:ring-2 focus-visible:ring-[#e07a5f]/30"
+                    />
+                    {plateDraftNormalized.length > 0 && (
+                      <span className="font-mono text-[10.5px] text-[#64748b] tabular-nums">
+                        {plateDraftNormalized.length}/12
+                      </span>
+                    )}
+                  </div>
+
+                  {plateSuggestions.length > 0 && (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 text-[10px] text-[#64748b]">
+                        <Sparkles className="h-3 w-3 text-[#f28c6b]" aria-hidden="true" />
+                        Smart match:
+                      </span>
+                      {plateSuggestions.map((entry) => (
+                        <button
+                          key={`${entry.locationId}-${entry.plate}`}
+                          type="button"
+                          disabled={plateSaving}
+                          onClick={() => {
+                            setPlateDraft(entry.plate);
+                            void savePlateReview('correct', entry.plate);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50 cursor-pointer"
+                        >
+                          Match open entry: {entry.plate}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    {PLATE_REASON_CHIPS.map((chip) => {
+                      const active = plateNote === chip;
+                      return (
+                        <button
+                          key={chip}
+                          type="button"
+                          disabled={plateSaving}
+                          onClick={() => setPlateNote(active ? '' : chip)}
+                          aria-pressed={active}
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-medium cursor-pointer disabled:opacity-50 ${
+                            active
+                              ? 'border-[#e07a5f]/55 bg-[#e07a5f]/15 text-[#f28c6b]'
+                              : 'border-white/[0.08] bg-[#13151b] text-[#94a3b8] hover:text-[#f8fafc]'
+                          }`}
+                        >
+                          {chip}
+                        </button>
+                      );
+                    })}
+                    <input
+                      value={plateNote}
+                      onChange={(event) => setPlateNote(event.target.value.slice(0, 140))}
+                      maxLength={140}
+                      disabled={plateSaving}
+                      placeholder="Custom reason note (optional)"
+                      aria-label="OCR correction note"
+                      className="h-7 min-w-[150px] flex-1 rounded-lg border border-white/[0.08] bg-[#0f1117] px-2 text-[10.5px] text-[#f8fafc] placeholder:text-[#64748b] outline-none focus:border-[#e07a5f] focus:ring-2 focus:ring-[#e07a5f]/20 disabled:opacity-50"
+                    />
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <PaymentMorphButton
+                      phase={platePhase}
+                      idleLabel="Save & Re-Pair"
+                      confirmingLabel="Saving…"
+                      confirmedLabel="Saved"
+                      disabled={plateSaving || plateDraftNormalized.length < 4}
+                      onClick={() => void savePlateReview('correct')}
+                      className="min-w-[170px]"
+                    />
+                    {showVerifyButton && (
+                      <button
+                        type="button"
+                        disabled={plateSaving || platePhase !== 'idle'}
+                        onClick={() => void savePlateReview('verify')}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#13151b] px-3 text-[11px] font-medium text-[#cbd5e1] hover:border-[#e07a5f]/45 hover:text-[#f8fafc] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                      >
+                        <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                        Confirm AI Read ✓
+                      </button>
+                    )}
+                  </div>
+
+                  {showAuditStrip && (
+                    <div className="mt-3 rounded-lg border border-white/[0.07] bg-[#0f1117] p-2.5 text-[10.5px]">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="text-[9.5px] font-semibold uppercase tracking-wider text-[#64748b]">
+                          Original AI Read
+                        </span>
+                        <span className="font-mono text-[11px] text-[#94a3b8] line-through">
+                          {plateTargetEvent.originalPlateNumber || eventPlateText(plateTargetEvent) || '—'}
+                        </span>
+                        <span className="text-[#64748b]">→</span>
+                        <span className="text-[9.5px] font-semibold uppercase tracking-wider text-[#64748b]">
+                          Verified Plate
+                        </span>
+                        <span className="font-mono text-[11px] font-bold text-[#f8fafc]">
+                          {eventPlateText(plateTargetEvent)}
+                        </span>
+                        <span
+                          className={`ml-auto rounded border px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${
+                            plateTargetEvent.ocrReviewStatus === 'corrected'
+                              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                              : 'border-sky-500/30 bg-sky-500/10 text-sky-300'
+                          }`}
+                        >
+                          {plateTargetEvent.ocrReviewStatus === 'corrected' ? 'Corrected' : 'Verified'}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 grid gap-1 text-[10px] text-[#94a3b8] sm:grid-cols-3">
+                        <span>
+                          Edited By:{' '}
+                          <span className="text-[#cbd5e1]">
+                            {plateTargetEvent.plateCorrectedByName || '—'}
+                          </span>
+                        </span>
+                        <span>
+                          Timestamp (IST):{' '}
+                          <span className="tabular-nums text-[#cbd5e1]">
+                            {plateTargetEvent.plateCorrectedAt
+                              ? formatIst(plateTargetEvent.plateCorrectedAt)
+                              : '—'}
+                          </span>
+                        </span>
+                        <span>
+                          Reason Note:{' '}
+                          <span className="text-[#cbd5e1]">
+                            {plateTargetEvent.plateCorrectionNote || '—'}
+                          </span>
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="mt-4 rounded-xl border border-white/[0.07] bg-[#0b0d12] p-3">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#f8fafc]">
@@ -2406,6 +3097,7 @@ export function VehicleLogbookPanel({
         )}
       </AnimatePresence>
     </StaggerView>
+    </LayoutGroup>
   );
 }
 

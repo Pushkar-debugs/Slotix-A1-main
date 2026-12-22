@@ -1,5 +1,6 @@
 import React from 'react';
 import { Check, Copy } from 'lucide-react';
+import { OcrPlateResolve } from './OcrPlateResolve';
 
 export type ConfidenceTier = 'high' | 'medium' | 'low';
 
@@ -31,6 +32,8 @@ export function PlateBadge({
   showCopy = true,
   size = 'md',
   className = '',
+  resolveNew,
+  resolveKey,
 }: {
   plate: string;
   confidence?: number | null;
@@ -39,6 +42,9 @@ export function PlateBadge({
   showCopy?: boolean;
   size?: 'sm' | 'md';
   className?: string;
+  /** Enable the OCR lock-in animation for a genuinely new read. */
+  resolveNew?: boolean;
+  resolveKey?: string | number;
 }) {
   const [copied, setCopied] = React.useState(false);
   const timerRef = React.useRef<number | null>(null);
@@ -75,11 +81,20 @@ export function PlateBadge({
     >
       <span className="obs-plate-tag__bar" aria-hidden="true" />
       <span className={`obs-plate-tag__body ${size === 'sm' ? 'py-[2px]' : 'py-[3px]'}`}>
-        <span
-          className={`obs-plate text-[#f8fafc] ${size === 'sm' ? 'text-[10.5px]' : 'text-[12px]'}`}
-        >
-          {plate}
-        </span>
+        {resolveNew !== undefined ? (
+          <OcrPlateResolve
+            plate={plate}
+            isNew={resolveNew}
+            eventId={resolveKey}
+            className={`obs-plate text-[#f8fafc] ${size === 'sm' ? 'text-[10.5px]' : 'text-[12px]'}`}
+          />
+        ) : (
+          <span
+            className={`obs-plate text-[#f8fafc] ${size === 'sm' ? 'text-[10.5px]' : 'text-[12px]'}`}
+          >
+            {plate}
+          </span>
+        )}
         {pct !== null && (
           <span
             className={`rounded border px-1 py-[1px] text-[9px] font-semibold tabular-nums ${TIER_CLASSES[tier]}`}

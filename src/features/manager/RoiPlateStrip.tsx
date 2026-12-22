@@ -259,7 +259,13 @@ export function RoiPlateStrip({
 
                 <div className="mt-1.5 flex items-center justify-between gap-1">
                   <span className="flex min-w-0 items-center gap-1">
-                    <PlateBadge plate={plateText || '—'} size="sm" showCopy={false} />
+                    <PlateBadge
+                      plate={plateText || '—'}
+                      size="sm"
+                      showCopy={false}
+                      resolveNew={isFresh}
+                      resolveKey={row.id}
+                    />
                     {group.count > 1 && (
                       <span
                         className="obs-mono shrink-0 rounded border border-white/[0.08] bg-[#090a0d] px-1 py-0.5 text-[9px] font-semibold tabular-nums text-[#94a3b8]"

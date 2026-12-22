@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   BarChart3,
   BookOpen,
@@ -183,7 +183,7 @@ export function SuperAdminLayout({
 
   const glideSpring = reducedMotion
     ? { duration: 0 }
-    : { type: 'spring' as const, stiffness: 380, damping: 32, mass: 0.8 };
+    : { type: 'spring' as const, stiffness: 420, damping: 34, mass: 0.75 };
   const trailSpring = reducedMotion
     ? { duration: 0 }
     : { type: 'spring' as const, stiffness: 270, damping: 22, mass: 0.8 };
@@ -328,6 +328,7 @@ export function SuperAdminLayout({
           </button>
         </div>
 
+        <LayoutGroup id="slotix-superadmin-sidebar">
         <nav
           className="obs-scroll flex-1 overflow-y-auto overflow-x-hidden px-3 py-3"
           aria-label="Super admin navigation"
@@ -408,10 +409,20 @@ export function SuperAdminLayout({
                 style={{ position: 'absolute', left: 0, right: 0, top: 0 }}
                 className="slotix-nav-active slotix-nav-pill pointer-events-none z-[1] rounded-lg border"
               />
+              <motion.span
+                aria-hidden="true"
+                layoutId="superadmin-active-rail"
+                initial={false}
+                animate={{ y: navIndicator.top + 7, height: Math.max(8, navIndicator.height - 14) }}
+                transition={glideSpring}
+                style={{ position: 'absolute', left: 0, top: 0 }}
+                className="pointer-events-none z-[2] w-[3px] rounded-r-full bg-[linear-gradient(180deg,#e07a5f,#f28c6b)] shadow-[0_0_10px_rgba(224,122,95,0.7)]"
+              />
             </>
           )}
           </div>
         </nav>
+        </LayoutGroup>
 
         <div className="shrink-0 border-t border-white/[0.07] bg-[#101218]/90 p-2.5">
           <div

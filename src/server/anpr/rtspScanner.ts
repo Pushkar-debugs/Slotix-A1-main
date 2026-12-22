@@ -41,4 +41,42 @@ export async function startAllEnabledCameras(): Promise<void> {
 
 export async function updateCameraScanState(camera: ScanCamera): Promise<void> {
   stopCameraScan(camera.id);
+  notifyCameraSourceChanged(camera.id);
+}
+
+/**
+ * Source-change signal between the backend and the local Python worker.
+ *
+ * `sourceRevision` is returned to the worker with the camera list. When it
+ * changes, the worker closes the stale VideoCapture handle and restarts that
+ * camera from frame 0 with empty vote and cooldown buffers. A short fresh-source
+ * window also lets the first read through the server duplicate cooldown, so a
+ * re-uploaded clip detects its plate again right away.
+ */
+const sourceRevisions = new Map<number, number>();
+const freshSourceUntil = new Map<number, number>();
+const FRESH_SOURCE_WINDOW_MS = 25_000;
+
+export function notifyCameraSourceChanged(cameraId: number): number {
+  const next = (sourceRevisions.get(cameraId) ?? 0) + 1;
+  sourceRevisions.set(cameraId, next);
+  freshSourceUntil.set(cameraId, Date.now() + FRESH_SOURCE_WINDOW_MS);
+  return next;
+}
+
+export function bumpCameraSourceRevision(cameraId: number): number {
+  return notifyCameraSourceChanged(cameraId);
+}
+
+export function getCameraSourceRevision(cameraId: number): number {
+  return sourceRevisions.get(cameraId) ?? 0;
+}
+
+export function isCameraFreshSource(cameraId: number): boolean {
+  const until = freshSourceUntil.get(cameraId) ?? 0;
+  return until > Date.now();
+}
+
+export function consumeCameraFreshSource(cameraId: number): void {
+  freshSourceUntil.delete(cameraId);
 }

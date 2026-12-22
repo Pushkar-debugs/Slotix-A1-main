@@ -23,6 +23,10 @@ export interface VehicleLogEvent {
   locationName?: string;
   cameraDirection?: string | null;
   vehicleType?: string | null;
+  originalPlateNumber?: string | null;
+  ocrReviewStatus?: string | null;
+  plateCorrectedByName?: string | null;
+  plateCorrectionNote?: string | null;
 }
 
 export interface VehicleLogQuery {
@@ -46,6 +50,10 @@ export interface VehicleLogRow {
   status: string;
   confidence: number;
   durationSeconds: number | null;
+  originalPlate: string;
+  reviewStatus: string;
+  correctedBy: string;
+  correctionNote: string;
 }
 
 export const VEHICLE_LOG_HEADERS = [
@@ -61,6 +69,10 @@ export const VEHICLE_LOG_HEADERS = [
   'Time-Lapse / Total Duration',
   'Confidence Score (%)',
   'Status',
+  'Original AI Plate',
+  'Review Status',
+  'Corrected By',
+  'Correction Note',
 ] as const;
 
 const MAX_ROWS = 5000;
@@ -147,6 +159,10 @@ export function buildVehicleLogRows(
     camera: event.cameraName || event.sourceCameraId || '—',
     bay: event.bayRef || '—',
     confidence: confidencePercent(event.confidence),
+    originalPlate: event.originalPlateNumber || '—',
+    reviewStatus: event.ocrReviewStatus || 'unreviewed',
+    correctedBy: event.plateCorrectedByName || '—',
+    correctionNote: event.plateCorrectionNote || '—',
   });
 
   const rows: VehicleLogRow[] = [];
@@ -282,6 +298,10 @@ export function exportVehicleLogsToExcel(
       row.durationSeconds != null ? formatElapsedDuration(row.durationSeconds) : '—',
       `${row.confidence}%`,
       row.status,
+      row.originalPlate,
+      row.reviewStatus,
+      row.correctedBy,
+      row.correctionNote,
     ]);
   }
 
@@ -299,6 +319,10 @@ export function exportVehicleLogsToExcel(
     { wch: 24 },
     { wch: 18 },
     { wch: 13 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 20 },
+    { wch: 24 },
   ];
   sheet['!autofilter'] = {
     ref: XLSX.utils.encode_range({

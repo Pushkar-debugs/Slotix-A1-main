@@ -105,6 +105,12 @@ cctvEventsRouter.get('/', async (req: AuthRequest, res) => {
         matchedBookingRef: cctvEvents.matchedBookingRef,
         reviewStatus: cctvEvents.reviewStatus,
         reviewNotes: cctvEvents.reviewNotes,
+        originalPlateNumber: cctvEvents.originalPlateNumber,
+        ocrReviewStatus: cctvEvents.ocrReviewStatus,
+        plateCorrectedBy: cctvEvents.plateCorrectedBy,
+        plateCorrectedByName: cctvEvents.plateCorrectedByName,
+        plateCorrectedAt: cctvEvents.plateCorrectedAt,
+        plateCorrectionNote: cctvEvents.plateCorrectionNote,
         evidenceReference: cctvEvents.evidenceReference,
         vehicleImageRef: cctvEvents.vehicleImageRef,
         plateImageRef: cctvEvents.plateImageRef,
@@ -403,7 +409,11 @@ cctvEventsRouter.patch('/:id/plate', async (req: AuthRequest, res) => {
 
   try {
     const rows = await db
-      .select({ locationId: cctvEvents.locationId, plateText: cctvEvents.plateText })
+      .select({
+        locationId: cctvEvents.locationId,
+        plateText: cctvEvents.plateText,
+        originalPlateNumber: cctvEvents.originalPlateNumber,
+      })
       .from(cctvEvents)
       .where(eq(cctvEvents.id, eventId))
       .limit(1);
@@ -414,6 +424,7 @@ cctvEventsRouter.patch('/:id/plate', async (req: AuthRequest, res) => {
       return res.status(403).json({ error: 'Access denied for unassigned parking facility.' });
     }
 
+    const previousPlate = String(rows[0].plateText ?? '');
     const updated = await db
       .update(cctvEvents)
       .set({
@@ -421,6 +432,15 @@ cctvEventsRouter.patch('/:id/plate', async (req: AuthRequest, res) => {
         reviewStatus: 'confirmed',
         reviewedByProfileId: req.profile?.id ?? null,
         reviewNotes: `Plate corrected by manager (was ${rows[0].plateText || 'empty'})`,
+        originalPlateNumber:
+          rows[0].originalPlateNumber || previousPlate === validation.normalized
+            ? rows[0].originalPlateNumber ?? null
+            : previousPlate,
+        ocrReviewStatus: 'corrected',
+        plateCorrectedBy: req.profile?.id ?? null,
+        plateCorrectedByName: req.profile?.fullName || req.profile?.email || '',
+        plateCorrectedAt: new Date(),
+        plateCorrectionNote: 'Corrected from AI & CCTV Monitoring',
       })
       .where(eq(cctvEvents.id, eventId))
       .returning();

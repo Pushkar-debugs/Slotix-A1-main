@@ -78,6 +78,7 @@ export function CameraLivePreview({
   const [frameUrl, setFrameUrl] = React.useState<string | null>(null);
   const [streamUrl, setStreamUrl] = React.useState<string | null>(null);
   const [videoSrc, setVideoSrc] = React.useState<string | null>(null);
+  const [fallbackMode, setFallbackMode] = React.useState<'none' | 'opencv' | 'ffmpeg'>('none');
   const [streamFps, setStreamFps] = React.useState<number | null>(null);
   const [fps, setFps] = React.useState<number>(0);
   const [measuredPlaybackFps, setMeasuredPlaybackFps] = React.useState<number | null>(null);
@@ -90,6 +91,10 @@ export function CameraLivePreview({
   const liveRef = React.useRef(false);
   const frameCountRef = React.useRef(0);
   const videoRetryRef = React.useRef(0);
+  const videoElRef = React.useRef<HTMLVideoElement | null>(null);
+  const lastTicketErrorRef = React.useRef('');
+  const lastVideoErrorRef = React.useRef('');
+  const fallbackFailuresRef = React.useRef(0);
 
   const clearLoop = React.useCallback(() => {
     if (loopRef.current !== null) {
@@ -118,7 +123,11 @@ export function CameraLivePreview({
     // Setting the source to null closes the MJPEG connection on the server.
     setStreamUrl(null);
     setVideoSrc(null);
+    setFallbackMode('none');
     videoRetryRef.current = 0;
+    fallbackFailuresRef.current = 0;
+    lastTicketErrorRef.current = '';
+    lastVideoErrorRef.current = '';
     setPhase('stopped');
     setFps(0);
   }, [clearLoop, releaseFrame]);
@@ -155,12 +164,15 @@ export function CameraLivePreview({
   }, []);
 
   const acquireStreamTicket = React.useCallback(async (): Promise<StreamTicket | null> => {
+    lastTicketErrorRef.current = '';
     try {
       const ticket = await apiRequest<StreamTicket>(`/api/cameras/${cameraId}/stream-ticket`, {
         method: 'POST',
       });
       return ticket;
-    } catch {
+    } catch (err) {
+      lastTicketErrorRef.current =
+        err instanceof Error ? err.message : 'Unable to open the camera media ticket.';
       return null;
     }
   }, [cameraId]);
@@ -186,32 +198,120 @@ export function CameraLivePreview({
     const ticket = await acquireStreamTicket();
     if (!ticket?.videoUrl || stoppedRef.current) return false;
     setStreamFps(ticket.fps);
+    setFallbackMode('none');
     setVideoSrc(ticket.videoUrl);
     liveRef.current = true;
     setPhase('live');
     return true;
   }, [acquireStreamTicket]);
 
+  /**
+   * OpenCV frame stream fallback. Polls the worker's latest JPEG over an
+   * authenticated blob request, so it works even without FFmpeg or a
+   * browser-supported codec. Uses the FFmpeg MJPEG stream next when available.
+   */
+  const pollWorkerFrame = React.useCallback(async () => {
+    if (stoppedRef.current) return;
+    const result = await apiBlobWithError(`/api/cameras/${cameraId}/worker-frame`);
+    if (stoppedRef.current) return;
+    if ('error' in result) {
+      fallbackFailuresRef.current += 1;
+      if (fallbackFailuresRef.current >= 4) {
+        if (capability?.ffmpegAvailable) {
+          setFallbackMode('ffmpeg');
+          const started = await startStream();
+          if (started) return;
+        }
+        liveRef.current = false;
+        setPhase('error');
+        const reason = lastVideoErrorRef.current;
+        setError(`${reason ? `${reason} ` : ''}${result.error}`.trim());
+        return;
+      }
+      loopRef.current = window.setTimeout(() => {
+        if (!stoppedRef.current) void pollWorkerFrame();
+      }, 700);
+      return;
+    }
+    const nextUrl = URL.createObjectURL(result.blob);
+    if (frameUrlRef.current) URL.revokeObjectURL(frameUrlRef.current);
+    frameUrlRef.current = nextUrl;
+    setFrameUrl(nextUrl);
+    liveRef.current = true;
+    setPhase('live');
+    setError('');
+    setFallbackMode((prev) => (prev === 'none' ? 'opencv' : prev));
+    loopRef.current = window.setTimeout(() => {
+      if (!stoppedRef.current) void pollWorkerFrame();
+    }, 350);
+  }, [cameraId, capability?.ffmpegAvailable, startStream]);
+
   const handleVideoError = React.useCallback(() => {
     if (stoppedRef.current) return;
-    videoRetryRef.current += 1;
+    const mediaError = videoElRef.current?.error;
+    const code = mediaError?.code;
+    const reason =
+      code === 4
+        ? 'This video codec or container is not supported by the browser.'
+        : code === 3
+          ? 'The browser could not decode this video file.'
+          : code === 2
+            ? 'The video file could not be loaded from the server.'
+            : mediaError?.message || 'The browser could not play this video file.';
+    lastVideoErrorRef.current = reason;
     liveRef.current = false;
     setVideoSrc(null);
+    videoRetryRef.current += 1;
     setPhase('connecting');
-    if (videoRetryRef.current <= 2) {
-      void startVideo();
+
+    if (videoRetryRef.current <= 1) {
+      // One fresh-ticket retry. Check the media URL first so a real 401/404
+      // shows the server's message instead of a fake codec or missing-file hint.
+      void (async () => {
+        const ticket = await acquireStreamTicket();
+        if (stoppedRef.current) return;
+        if (!ticket?.videoUrl) {
+          setFallbackMode('opencv');
+          fallbackFailuresRef.current = 0;
+          void pollWorkerFrame();
+          return;
+        }
+        try {
+          const probe = await fetch(ticket.videoUrl, {
+            headers: { Range: 'bytes=0-1' },
+          });
+          if (!probe.ok) {
+            let serverMessage = '';
+            try {
+              const data = (await probe.json()) as { error?: unknown };
+              serverMessage = typeof data?.error === 'string' ? data.error : '';
+            } catch {
+              serverMessage = '';
+            }
+            lastVideoErrorRef.current = `${serverMessage || 'The video file request failed.'} (HTTP ${probe.status})`;
+            setFallbackMode('opencv');
+            fallbackFailuresRef.current = 0;
+            void pollWorkerFrame();
+            return;
+          }
+        } catch {
+          // Probe failed on the network; retry play once with the fresh ticket.
+        }
+        if (stoppedRef.current) return;
+        setStreamFps(ticket.fps);
+        setVideoSrc(ticket.videoUrl);
+        liveRef.current = true;
+        setPhase('live');
+      })();
       return;
     }
-    // Some video formats (for example .mkv or .avi) cannot play in a browser
-    // <video> element. Fall back to the server MJPEG stream when ffmpeg exists.
-    if (capability?.ffmpegAvailable) {
-      setError('');
-      void startStream();
-      return;
-    }
-    setPhase('error');
-    setError('The uploaded video could not be played. Check that the file still exists in uploads/camera-videos and upload it again.');
-  }, [capability?.ffmpegAvailable, startStream, startVideo]);
+
+    // The browser cannot decode this file: switch to the OpenCV frame stream.
+    setFallbackMode('opencv');
+    fallbackFailuresRef.current = 0;
+    setError('');
+    void pollWorkerFrame();
+  }, [acquireStreamTicket, pollWorkerFrame]);
 
   const start = React.useCallback(async () => {
     // Wait for the session to hydrate: a stream ticket requested before the
@@ -222,7 +322,11 @@ export function CameraLivePreview({
     setLatencyMs(null);
     setStreamUrl(null);
     setVideoSrc(null);
+    setFallbackMode('none');
     videoRetryRef.current = 0;
+    fallbackFailuresRef.current = 0;
+    lastTicketErrorRef.current = '';
+    lastVideoErrorRef.current = '';
     stoppedRef.current = false;
     liveRef.current = false;
     frameCountRef.current = 0;
@@ -237,6 +341,12 @@ export function CameraLivePreview({
       if (live.hasVideo || live.videoConfigured) {
         const startedVideo = await startVideo();
         if (startedVideo) return;
+        if (lastTicketErrorRef.current) {
+          stoppedRef.current = true;
+          setPhase('error');
+          setError(lastTicketErrorRef.current);
+          return;
+        }
       }
 
       if (live.mode === 'unavailable') {
@@ -362,11 +472,14 @@ export function CameraLivePreview({
   const hasPicture = Boolean(streamUrl) || Boolean(frameUrl) || Boolean(videoSrc);
   const demoActive = Boolean(demo?.active);
   const viewerLive = phase === 'live' || demoActive;
-  const badgeLabel = videoSrc
-    ? 'LIVE · VIDEO'
-    : streamUrl
-      ? `MJPEG · ${streamFps ?? 20} FPS`
-      : 'LIVE · SNAPSHOT';
+  const badgeLabel =
+    fallbackMode !== 'none'
+      ? 'OpenCV Stream Fallback'
+      : videoSrc
+        ? 'LIVE · VIDEO'
+        : streamUrl
+          ? `MJPEG · ${streamFps ?? 20} FPS`
+          : 'LIVE · SNAPSHOT';
   const pipelineFps = demoActive
     ? demo?.fps ?? 0
     : streamUrl
@@ -400,11 +513,13 @@ export function CameraLivePreview({
           {videoSrc ? (
             <video
               key={videoSrc}
+              ref={videoElRef}
               src={videoSrc}
               autoPlay
               loop
               muted
               playsInline
+              preload="auto"
               className="h-full w-full object-contain"
               onLoadedData={handleStreamLoad}
               onError={handleVideoError}
@@ -524,6 +639,16 @@ export function CameraLivePreview({
             />
             <span className="obs-mono text-[9px] font-bold uppercase tracking-[0.12em] text-[#f8fafc]">
               {demoActive ? 'DEMO · LIVE' : phase === 'live' ? badgeLabel : 'Connecting'}
+            </span>
+          </div>
+        )}
+
+        {/* Non-blocking badge when browser playback uses the OpenCV stream. */}
+        {fallbackMode !== 'none' && phase === 'live' && !demoActive && (
+          <div className="absolute left-3 top-11 z-30 inline-flex items-center gap-1 rounded-md border border-[#e07a5f]/35 bg-[#090a0d]/85 px-2 py-0.5 backdrop-blur">
+            <ScanLine className="h-2.5 w-2.5 text-[#e07a5f]" aria-hidden="true" />
+            <span className="obs-mono text-[8.5px] font-bold uppercase tracking-[0.1em] text-[#f28c6b]">
+              OpenCV Stream Fallback
             </span>
           </div>
         )}

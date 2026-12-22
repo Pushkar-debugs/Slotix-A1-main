@@ -44,8 +44,10 @@ import { supabase } from '../../lib/supabase';
 import { PlateBadge } from '../../components/PlateBadge';
 import { RollingNumber } from '../../components/RollingNumber';
 import { LaserScanPlate, useLaserScanTracking } from '../../components/LaserScanReveal';
+import { OcrPlateResolve } from '../../components/OcrPlateResolve';
 import { useToast } from '../../components/Toast';
 import { DashboardSkeleton } from '../../components/ui/SlotixUI';
+import { RadarEmptyState } from '../../components/RadarEmptyState';
 import { HoldToDelete } from '../../components/HoldToDelete';
 import { MorphActionButton } from '../../components/MorphActionButton';
 import { RefreshParkingLane, useRefreshAnimation } from '../../components/RefreshParkingLane';
@@ -439,6 +441,33 @@ function CameraStatusPill({
     >
       <span className={`w-1.5 h-1.5 rounded-full ${dotClass}`} />
       {state.label}
+    </span>
+  );
+}
+
+/** 3-bar live telemetry pulse for active cameras; flat muted line otherwise. */
+function CameraTelemetryPulse({
+  cam,
+  worker,
+  workerInfo,
+}: {
+  cam: { enabled: boolean };
+  worker?: WorkerCameraStatus;
+  workerInfo?: WorkerInfo | null;
+}) {
+  const live = cameraConnectionState(cam, worker, workerInfo).tone === 'live';
+  if (live) {
+    return (
+      <span className="rtsp-heartbeat" aria-hidden="true">
+        <span className="rtsp-heartbeat__bar" />
+        <span className="rtsp-heartbeat__bar" />
+        <span className="rtsp-heartbeat__bar" />
+      </span>
+    );
+  }
+  return (
+    <span className="rtsp-heartbeat rtsp-heartbeat--off" aria-hidden="true">
+      <span className="rtsp-heartbeat__line" />
     </span>
   );
 }
@@ -1910,6 +1939,11 @@ export function ManagerWorkspace({
                                 worker={workerCameras[cam.id]}
                                 workerInfo={workerInfo}
                               />
+                              <CameraTelemetryPulse
+                                cam={cam}
+                                worker={workerCameras[cam.id]}
+                                workerInfo={workerInfo}
+                              />
                               {(() => {
                                 const lastPlate = latestPlateByCamera.get(cam.id);
                                 if (!lastPlate) return null;
@@ -2236,11 +2270,18 @@ export function ManagerWorkspace({
                         )}
                         <div className="flex justify-between items-center gap-2">
                           <span>Connection</span>
-                          <CameraStatusPill
-                            cam={selectedCamera}
-                            worker={workerCameras[selectedCamera.id]}
-                            workerInfo={workerInfo}
-                          />
+                          <span className="inline-flex items-center gap-1.5">
+                            <CameraStatusPill
+                              cam={selectedCamera}
+                              worker={workerCameras[selectedCamera.id]}
+                              workerInfo={workerInfo}
+                            />
+                            <CameraTelemetryPulse
+                              cam={selectedCamera}
+                              worker={workerCameras[selectedCamera.id]}
+                              workerInfo={workerInfo}
+                            />
+                          </span>
                         </div>
                         {(() => {
                           const state = cameraConnectionState(
@@ -2361,10 +2402,20 @@ export function ManagerWorkspace({
                       )}
 
                       {filteredCameraEvents.length === 0 ? (
-                        <div className="p-6 text-center text-xs text-[#94a3b8]">
-                          {cameraEvents.length === 0
-                            ? 'No plate detections yet. Scanning will capture plates automatically.'
-                            : 'No detections match the current search or date range.'}
+                        <div className="p-3">
+                          <RadarEmptyState
+                            tone={cameraEvents.length === 0 ? 'copper' : 'emerald'}
+                            title={
+                              cameraEvents.length === 0
+                                ? 'All clear — zero detections for this camera'
+                                : 'All clear — no detections match these filters'
+                            }
+                            subtitle={
+                              cameraEvents.length === 0
+                                ? 'Plate reads appear automatically once scanning is active.'
+                                : 'Try a wider date range or clear the search.'
+                            }
+                          />
                         </div>
                       ) : (
                         <div className="divide-y divide-[#262932]/80 max-h-[300px] overflow-y-auto">
@@ -2393,7 +2444,7 @@ export function ManagerWorkspace({
                                       );
                                     })()}
                                     <LaserScanPlate active={isFresh} className="font-mono font-bold text-white text-sm">
-                                      {ev.plateText || '—'}
+                                      <OcrPlateResolve plate={ev.plateText || '—'} isNew={isFresh} eventId={ev.id} />
                                     </LaserScanPlate>
                                     {improper && (
                                       <span className="text-xs text-amber-400" title={warnings.join(' ')}>
@@ -2537,9 +2588,11 @@ export function ManagerWorkspace({
               }
             />
             {cctvEvents.length > 0 && filteredCctvEvents.length === 0 && (
-              <div className="rounded-xl bg-[#13151b] border border-[#262932] p-6 text-center text-xs text-[#94a3b8]">
-                No detections match the current search or date range.
-              </div>
+              <RadarEmptyState
+                tone="emerald"
+                title="All clear — no detections match these filters"
+                subtitle="Try a wider date range or clear the search."
+              />
             )}
             {cctvEvents.length > 0 && filteredCctvEvents.length > 0 && (
               <>
@@ -2564,8 +2617,12 @@ export function ManagerWorkspace({
                     />
                   )}
                   {cleanEvents.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-[#94a3b8]">
-                      No accurate plates yet. Improper or half reads are grouped under Needs Review below.
+                    <div className="p-3">
+                      <RadarEmptyState
+                        tone="copper"
+                        title="All clear — zero accurate plates yet"
+                        subtitle="Improper or half reads are grouped under Needs Review below."
+                      />
                     </div>
                   ) : (
                     <div className="divide-y divide-[#262932]/80 max-h-[240px] overflow-y-auto">
@@ -2593,7 +2650,7 @@ export function ManagerWorkspace({
                                   );
                                 })()}
                                 <LaserScanPlate active={isFresh} className="font-mono font-bold text-white">
-                                  {ev.plateText || '—'}
+                                  <OcrPlateResolve plate={ev.plateText || '—'} isNew={isFresh} eventId={ev.id} />
                                 </LaserScanPlate>
                                 <span className="text-[10px] font-medium text-[#f28c6b]">
                                   {(ev.confidence * 100).toFixed(0)}%
@@ -2751,7 +2808,7 @@ export function ManagerWorkspace({
                                   );
                                 })()}
                                 <LaserScanPlate active={isFresh} className="font-mono font-bold text-white">
-                                  {ev.plateText || '—'}
+                                  <OcrPlateResolve plate={ev.plateText || '—'} isNew={isFresh} eventId={ev.id} />
                                 </LaserScanPlate>
                                 <button
                                   type="button"

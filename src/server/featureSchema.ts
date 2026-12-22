@@ -200,6 +200,13 @@ const DDL: string[] = [
   `ALTER TABLE cameras ADD COLUMN IF NOT EXISTS source_type TEXT NOT NULL DEFAULT 'rtsp'`,
   `ALTER TABLE cameras ADD COLUMN IF NOT EXISTS video_path TEXT DEFAULT ''`,
   `ALTER TABLE cameras ADD COLUMN IF NOT EXISTS video_original_name TEXT DEFAULT ''`,
+  // Uploaded video facts (resolution, FPS, duration, codec) so SOURCE MEDIA shows real values.
+  `ALTER TABLE cameras ADD COLUMN IF NOT EXISTS video_width INTEGER`,
+  `ALTER TABLE cameras ADD COLUMN IF NOT EXISTS video_height INTEGER`,
+  `ALTER TABLE cameras ADD COLUMN IF NOT EXISTS video_fps DOUBLE PRECISION`,
+  `ALTER TABLE cameras ADD COLUMN IF NOT EXISTS video_duration_seconds DOUBLE PRECISION`,
+  `ALTER TABLE cameras ADD COLUMN IF NOT EXISTS video_codec TEXT DEFAULT ''`,
+  `ALTER TABLE cameras ADD COLUMN IF NOT EXISTS video_normalized BOOLEAN DEFAULT FALSE`,
   `ALTER TABLE cctv_events ADD COLUMN IF NOT EXISTS vehicle_image_ref TEXT DEFAULT ''`,
   `ALTER TABLE cctv_events ADD COLUMN IF NOT EXISTS plate_image_ref TEXT DEFAULT ''`,
   `ALTER TABLE cctv_events ADD COLUMN IF NOT EXISTS match_status TEXT DEFAULT 'unmatched'`,

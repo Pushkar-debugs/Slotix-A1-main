@@ -3,14 +3,24 @@ import { spawn } from 'node:child_process';
 import { createReadStream, existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { stat, unlink } from 'node:fs/promises';
-import { extname, isAbsolute, join, resolve, sep } from 'node:path';
+import { extname, join, resolve } from 'node:path';
 import multer from 'multer';
 import { eq, inArray, and } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/index.ts';
 import { cameras, parkingLocations, parkingZones } from '../../db/schema.ts';
 import { type AuthRequest, requireAuth, requireRole } from '../../middleware/auth.ts';
-import { updateCameraScanState, stopCameraScan } from '../anpr/rtspScanner.ts';
+import {
+  bumpCameraSourceRevision,
+  updateCameraScanState,
+  stopCameraScan,
+} from '../anpr/rtspScanner.ts';
+import {
+  ANPR_LIVE_FRAME_DIR,
+  CAMERA_VIDEO_DIR,
+  isManagedCameraVideo,
+  resolveVideoFilePath,
+} from '../paths.ts';
 import {
   buildAuthenticatedStreamUrl,
   captureFrameBuffer,
@@ -37,7 +47,7 @@ export const cameraRouter = Router();
  * client first exchanges its session for a one-camera ticket. The ticket is not
  * a session token: it only unlocks this single camera's stream and expires.
  */
-const STREAM_TICKET_TTL_MS = 120_000;
+const STREAM_TICKET_TTL_MS = 900_000;
 const streamTickets = new Map<string, { cameraId: number; profileId: number; expiresAt: number }>();
 /** Live ffmpeg pipes per camera, capped so a camera is never overloaded. */
 const activeStreams = new Map<number, number>();
@@ -286,13 +296,6 @@ function hasUploadedVideo(camera: CameraRow): boolean {
   return camera.sourceType === 'video' && Boolean((camera.videoPath ?? '').trim());
 }
 
-/** Absolute path for a stored video path, relative paths resolve from the app folder. */
-function resolveVideoFilePath(videoPath: string): string {
-  const cleaned = stripOuterQuotes(videoPath).replace(/\\/g, '/');
-  if (!cleaned) return '';
-  return isAbsolute(cleaned) ? cleaned : join(process.cwd(), cleaned).replace(/\\/g, '/');
-}
-
 /** Rejects a missing or empty local video before a broken camera is saved. */
 async function validateLocalVideoSource(raw: string): Promise<string | null> {
   const cleaned = stripOuterQuotes(raw);
@@ -310,17 +313,9 @@ async function validateLocalVideoSource(raw: string): Promise<string | null> {
   }
 }
 
-/** True when the path points inside uploads/camera-videos (an uploaded file). */
-function isManagedUploadPath(videoPath: string | null | undefined): boolean {
-  if (!videoPath) return false;
-  const root = join(process.cwd(), 'uploads', 'camera-videos');
-  const full = resolve(resolveVideoFilePath(videoPath));
-  return full === root || full.startsWith(root + sep);
-}
-
 /** Deletes an uploaded video file only. A user's local file path is never touched. */
 async function removeManagedVideo(videoPath: string | null | undefined): Promise<void> {
-  if (!isManagedUploadPath(videoPath)) return;
+  if (!isManagedCameraVideo(videoPath)) return;
   await unlink(resolveVideoFilePath(videoPath as string)).catch(() => undefined);
 }
 
@@ -511,6 +506,12 @@ interface CameraRow {
   sourceType?: string | null;
   videoPath?: string | null;
   videoOriginalName?: string | null;
+  videoWidth?: number | null;
+  videoHeight?: number | null;
+  videoFps?: number | null;
+  videoDurationSeconds?: number | null;
+  videoCodec?: string | null;
+  videoNormalized?: boolean | null;
   username?: string | null;
   password?: string | null;
   protocol: string;
@@ -589,6 +590,12 @@ cameraRouter.get('/', async (req: AuthRequest, res) => {
         sourceType: cameras.sourceType,
         videoPath: cameras.videoPath,
         videoOriginalName: cameras.videoOriginalName,
+        videoWidth: cameras.videoWidth,
+        videoHeight: cameras.videoHeight,
+        videoFps: cameras.videoFps,
+        videoDurationSeconds: cameras.videoDurationSeconds,
+        videoCodec: cameras.videoCodec,
+        videoNormalized: cameras.videoNormalized,
         username: cameras.username,
         password: cameras.password,
         protocol: cameras.protocol,
@@ -902,6 +909,7 @@ cameraRouter.delete('/:id', async (req: AuthRequest, res) => {
     await removeManagedVideo(existing.videoPath);
     const deleted = await db.delete(cameras).where(eq(cameras.id, cameraId)).returning();
     if (deleted.length === 0) return res.status(404).json({ error: 'Camera not found.' });
+    bumpCameraSourceRevision(cameraId);
 
     res.json({ success: true, message: 'Camera deleted.' });
   } catch (error) {
@@ -911,7 +919,7 @@ cameraRouter.delete('/:id', async (req: AuthRequest, res) => {
   }
 });
 
-const videoUploadDir = join(process.cwd(), 'uploads', 'camera-videos');
+const videoUploadDir = CAMERA_VIDEO_DIR;
 const videoUpload = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, cb) => {
@@ -971,12 +979,28 @@ cameraRouter.post('/:id/video', videoUpload.single('video'), async (req: AuthReq
       await removeManagedVideo(existing.videoPath);
     }
 
+    // Probe the real resolution/FPS and normalise non-H.264 video to a browser
+    // and OpenCV safe H.264 MP4. A failed encode keeps the uploaded file usable.
+    const uploadedPath = resolveVideoFilePath(req.file.path);
+    const prepared = await prepareUploadedVideo(uploadedPath, req.file.originalname);
+    if ('error' in prepared) {
+      await unlink(uploadedPath).catch(() => undefined);
+      return res.status(400).json({ error: prepared.error });
+    }
+    const { filePath: finalPath, probe, normalized, warning } = prepared;
+
     const [updated] = await db
       .update(cameras)
       .set({
         sourceType: 'video',
-        videoPath: req.file.path,
+        videoPath: finalPath,
         videoOriginalName: req.file.originalname,
+        videoWidth: probe.width || null,
+        videoHeight: probe.height || null,
+        videoFps: probe.fps || null,
+        videoDurationSeconds: probe.duration || null,
+        videoCodec: probe.codec || '',
+        videoNormalized: normalized,
         rtspUrl: existing.rtspUrl,
         protocol: 'VIDEO',
         status: 'enabled',
@@ -998,10 +1022,25 @@ cameraRouter.post('/:id/video', videoUpload.single('video'), async (req: AuthReq
       enabled: updated.enabled,
       direction: updated.direction,
     });
+    // Tell the Python worker to drop the old VideoCapture handle and scan this
+    // file from frame 0 with fresh cooldown buffers.
+    bumpCameraSourceRevision(cameraId);
 
     res.json({
       camera: toPublicCamera({ ...updated, direction: updated.direction || getCameraDirection(updated) }),
-      message: 'Uploaded ANPR video attached. ANPR scanning will use this video.',
+      message: normalized
+        ? 'Uploaded video converted to H.264 MP4. ANPR scanning will use this video.'
+        : 'Uploaded ANPR video attached. ANPR scanning will use this video.',
+      warning: warning || null,
+      video: {
+        filePath: finalPath,
+        width: probe.width,
+        height: probe.height,
+        sourceFps: probe.fps,
+        durationSeconds: probe.duration,
+        codec: probe.codec,
+        normalized,
+      },
     });
   } catch (error) {
     console.error('[Camera API] Video upload failed:', error);
@@ -1032,9 +1071,21 @@ cameraRouter.delete('/:id/video', async (req: AuthRequest, res) => {
     stopCameraScan(cameraId);
     const [updated] = await db
       .update(cameras)
-      .set({ sourceType: 'rtsp', videoPath: '', videoOriginalName: '', protocol: 'RTSP' })
+      .set({
+        sourceType: 'rtsp',
+        videoPath: '',
+        videoOriginalName: '',
+        videoWidth: null,
+        videoHeight: null,
+        videoFps: null,
+        videoDurationSeconds: null,
+        videoCodec: '',
+        videoNormalized: false,
+        protocol: 'RTSP',
+      })
       .where(eq(cameras.id, cameraId))
       .returning();
+    bumpCameraSourceRevision(cameraId);
     res.json({ camera: toPublicCamera({ ...updated, direction: updated.direction || getCameraDirection(updated) }), message: 'Uploaded video removed.' });
   } catch (error) {
     console.error('[Camera API] Video detach failed:', error);
@@ -1254,7 +1305,7 @@ cameraRouter.get('/:id/worker-frame', async (req: AuthRequest, res) => {
       return res.status(403).json({ error: 'Access denied for unassigned parking facility.' });
     }
 
-    const filePath = join(process.cwd(), 'uploads', 'anpr', 'live', `cam-${cameraId}.jpg`);
+    const filePath = join(ANPR_LIVE_FRAME_DIR, `cam-${cameraId}.jpg`);
     if (!existsSync(filePath)) {
       return res.status(404).json({
         error: 'The ANPR worker has not sent a frame for this camera yet. Start anpr_worker.py and check its log.',
@@ -1276,8 +1327,15 @@ interface VideoMetadata {
   fps: number;
 }
 
+interface VideoProbe extends VideoMetadata {
+  duration: number;
+  codec: string;
+  pixFmt: string;
+  formatName: string;
+}
+
 /** Probe results per file path, so the UI does not re-run ffprobe on every open. */
-const videoMetadataCache = new Map<string, VideoMetadata>();
+const videoProbeCache = new Map<string, VideoProbe>();
 
 /** Reads an ffprobe rate such as "30000/1001" or "25" as a decimal number. */
 function parseFrameRate(raw: string | undefined): number {
@@ -1305,25 +1363,51 @@ async function readFfmpegInfo(videoPath: string): Promise<string> {
   }
 }
 
+/** Parses "00:01:02.50" from ffmpeg's stderr into seconds. */
+function parseClockDuration(info: string): number {
+  const match = /Duration:\s*(\d+):(\d+):([\d.]+)/.exec(info);
+  if (!match) return 0;
+  const hours = Number.parseInt(match[1], 10);
+  const minutes = Number.parseInt(match[2], 10);
+  const seconds = Number.parseFloat(match[3]);
+  const total = hours * 3600 + minutes * 60 + seconds;
+  return Number.isFinite(total) && total > 0 ? total : 0;
+}
+
 /**
- * Real resolution and source frame rate of an uploaded video.
+ * Real resolution, source frame rate, duration and codec of an uploaded video.
  *
  * ffprobe JSON is tried first. If ffprobe is missing or fails, ffmpeg's own
- * "Video: … 1920x1080, 25 fps" line is parsed, so the UI never shows "? x ?".
+ * "Video: h264 … 1920x1080, 25 fps" and "Duration: 00:01:00.00" lines are
+ * parsed, so SOURCE MEDIA never shows "—" for a readable file.
  */
-async function probeVideoMetadata(videoPath: string): Promise<VideoMetadata> {
-  const cached = videoMetadataCache.get(videoPath);
+async function probeVideoDetails(videoPath: string): Promise<VideoProbe> {
+  const cached = videoProbeCache.get(videoPath);
   if (cached) return cached;
 
   let width = 0;
   let height = 0;
   let fps = 0;
+  let duration = 0;
+  let codec = '';
+  let pixFmt = '';
+  let formatName = '';
 
   try {
     const { stdout } = await execFileAsync(
       resolveFfprobePath(),
-      ['-v', 'error', '-select_streams', 'v:0', '-show_streams', '-of', 'json', videoPath],
-      { timeout: 10_000, windowsHide: true }
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        'v:0',
+        '-show_entries',
+        'stream=width,height,avg_frame_rate,r_frame_rate,codec_name,pix_fmt:format=duration,format_name',
+        '-of',
+        'json',
+        videoPath,
+      ],
+      { timeout: 15_000, windowsHide: true }
     );
     const parsed = JSON.parse(stdout) as {
       streams?: Array<{
@@ -1331,19 +1415,26 @@ async function probeVideoMetadata(videoPath: string): Promise<VideoMetadata> {
         height?: number;
         avg_frame_rate?: string;
         r_frame_rate?: string;
+        codec_name?: string;
+        pix_fmt?: string;
       }>;
+      format?: { duration?: string; format_name?: string };
     };
     const stream = parsed.streams?.[0];
     if (stream) {
       width = Number(stream.width) || 0;
       height = Number(stream.height) || 0;
       fps = parseFrameRate(stream.avg_frame_rate) || parseFrameRate(stream.r_frame_rate);
+      codec = String(stream.codec_name || '');
+      pixFmt = String(stream.pix_fmt || '');
     }
+    duration = Number.parseFloat(String(parsed.format?.duration ?? '')) || 0;
+    formatName = String(parsed.format?.format_name || '');
   } catch {
     // ffprobe missing or unreadable — fall back to ffmpeg below.
   }
 
-  if (!width || !height || !fps) {
+  if (!width || !height || !fps || !duration || !codec) {
     const info = await readFfmpegInfo(videoPath);
     const size = /(\d{2,5})x(\d{2,5})/.exec(info);
     if (size) {
@@ -1352,15 +1443,155 @@ async function probeVideoMetadata(videoPath: string): Promise<VideoMetadata> {
     }
     const rate = /([\d.]+)\s*fps\b/.exec(info);
     if (rate) fps = fps || Number.parseFloat(rate[1]);
+    if (!duration) duration = parseClockDuration(info);
+    if (!codec) {
+      const codecMatch = /Video:\s*([a-zA-Z0-9_]+)/.exec(info);
+      if (codecMatch) codec = codecMatch[1].toLowerCase();
+    }
+    if (!pixFmt) {
+      const pixMatch = /(yuv\w+|rgb\d+\w*|nv\d+)/.exec(info);
+      if (pixMatch) pixFmt = pixMatch[1].toLowerCase();
+    }
   }
 
-  const meta: VideoMetadata = {
+  const probe: VideoProbe = {
     width,
     height,
     fps: Math.round(fps * 100) / 100,
+    duration: Math.round(duration * 100) / 100,
+    codec: codec.toLowerCase(),
+    pixFmt: pixFmt.toLowerCase(),
+    formatName,
   };
-  if (meta.width && meta.height && meta.fps) videoMetadataCache.set(videoPath, meta);
-  return meta;
+  if (probe.width && probe.height && probe.fps) videoProbeCache.set(videoPath, probe);
+  return probe;
+}
+
+/** Back-compat wrapper: resolution and FPS only. */
+async function probeVideoMetadata(videoPath: string): Promise<VideoMetadata> {
+  const probe = await probeVideoDetails(videoPath);
+  return { width: probe.width, height: probe.height, fps: probe.fps };
+}
+
+/** True when the file is already browser-safe H.264 + yuv420p MP4. */
+function isBrowserSafeVideo(probe: VideoProbe, ext: string): boolean {
+  const codec = probe.codec.toLowerCase();
+  const pix = probe.pixFmt.toLowerCase();
+  const pixelOk = pix === 'yuv420p' || pix === 'yuvj420p';
+  return codec === 'h264' && pixelOk && (ext === '.mp4' || ext === '.m4v');
+}
+
+/**
+ * Normalises one uploaded video.
+ *
+ * Probes the real media facts and, when the codec or container is not
+ * browser-safe H.264 MP4 (for example mp4v, HEVC/H.265, 10-bit H.264, .mov,
+ * .mkv, .avi), converts it in place to `-c:v libx264 -pix_fmt yuv420p
+ * -movflags +faststart -an`. The original upload is removed after a successful
+ * encode. Without FFmpeg the original is kept and the UI falls back to the
+ * OpenCV frame stream.
+ */
+async function prepareUploadedVideo(
+  inputPath: string,
+  originalName: string
+): Promise<
+  | { filePath: string; probe: VideoProbe; normalized: boolean; warning?: string }
+  | { error: string }
+> {
+  const inputStat = await stat(inputPath).catch(() => null);
+  if (!inputStat || !inputStat.isFile() || inputStat.size === 0) {
+    return { error: 'The uploaded video file was not saved to uploads/camera-videos. Check disk space and write permission.' };
+  }
+  const ext = extname(inputPath).toLowerCase();
+  const probe = await probeVideoDetails(inputPath);
+
+  const ffmpeg = await getFfmpegStatus();
+  if (!ffmpeg.available) {
+    return {
+      filePath: inputPath,
+      probe,
+      normalized: false,
+      warning:
+        'FFmpeg is not available on the server, so the video was saved without conversion. Playback falls back to the OpenCV frame stream.',
+    };
+  }
+  if (isBrowserSafeVideo(probe, ext)) {
+    return { filePath: inputPath, probe, normalized: false };
+  }
+
+  const baseName =
+    (originalName || inputPath.split(/[\\/]/).pop() || 'video')
+      .replace(/\.[^.]+$/, '')
+      .replace(/[^a-zA-Z0-9._-]/g, '_') || 'video';
+  const outPath = join(
+    CAMERA_VIDEO_DIR,
+    `${Date.now()}-${baseName}-h264-${randomUUID().slice(0, 6)}.mp4`
+  ).replace(/\\/g, '/');
+  try {
+    await execFileAsync(
+      resolveFfmpegPath(),
+      [
+        '-y',
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-i',
+        inputPath,
+        '-map',
+        '0:v:0',
+        '-an',
+        '-sn',
+        '-dn',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '23',
+        '-pix_fmt',
+        'yuv420p',
+        '-vf',
+        'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+        '-movflags',
+        '+faststart',
+        outPath,
+      ],
+      { timeout: 15 * 60_000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }
+    );
+    const outStat = await stat(outPath).catch(() => null);
+    if (!outStat || !outStat.isFile() || outStat.size === 0) {
+      throw new Error('FFmpeg produced an empty output file.');
+    }
+    if (resolve(outPath) !== resolve(inputPath)) {
+      await unlink(inputPath).catch(() => undefined);
+    }
+    videoProbeCache.delete(inputPath);
+    const outProbe = await probeVideoDetails(outPath);
+    return {
+      filePath: outPath,
+      probe: {
+        ...outProbe,
+        codec: outProbe.codec || 'h264',
+        pixFmt: outProbe.pixFmt || 'yuv420p',
+        duration: outProbe.duration || probe.duration,
+        width: outProbe.width || probe.width,
+        height: outProbe.height || probe.height,
+        fps: outProbe.fps || probe.fps,
+      },
+      normalized: true,
+    };
+  } catch (err) {
+    await unlink(outPath).catch(() => undefined);
+    const message = err instanceof Error ? err.message : 'unknown ffmpeg error';
+    console.error('[Camera API] Video normalise failed:', message);
+    return {
+      filePath: inputPath,
+      probe,
+      normalized: false,
+      warning:
+        'The video could not be converted to H.264. Browser playback may fall back to the OpenCV frame stream.',
+    };
+  }
 }
 
 /**
@@ -1382,30 +1613,43 @@ cameraRouter.get('/:id/video-info', async (req: AuthRequest, res) => {
       return res.json({ video: null });
     }
 
-    const fc = await import('../anpr/frameCapture.ts');
     const filePath = resolveVideoFilePath(camera.videoPath);
-    const duration = await fc.probeVideoDuration(filePath);
-    const meta = await probeVideoMetadata(filePath);
-    const { width, height, fps } = meta;
-
     let fileSize = 0;
+    let fileExists = false;
     try {
       const info = await stat(filePath);
       fileSize = info.size;
+      fileExists = info.isFile();
     } catch {
-      // ignore
+      fileExists = false;
     }
+    const probe = fileExists ? await probeVideoDetails(filePath) : {
+      width: 0,
+      height: 0,
+      fps: 0,
+      duration: 0,
+      codec: '',
+      pixFmt: '',
+      formatName: '',
+    };
+    const width = probe.width || camera.videoWidth || 0;
+    const height = probe.height || camera.videoHeight || 0;
+    const fps = probe.fps || camera.videoFps || 0;
+    const duration = probe.duration || camera.videoDurationSeconds || 0;
 
     res.json({
       video: {
         originalName: camera.videoOriginalName || null,
         filePath,
+        fileExists,
         durationSeconds: duration,
         width,
         height,
         sourceFps: fps,
         fileSizeBytes: fileSize,
         playbackFps: streamFrameRate(),
+        codec: probe.codec || camera.videoCodec || '',
+        normalized: Boolean(camera.videoNormalized),
       },
     });
   } catch (error) {

@@ -416,6 +416,13 @@ export const cameras = pgTable(
     sourceType: text('source_type').notNull().default('rtsp'),
     videoPath: text('video_path').default(''),
     videoOriginalName: text('video_original_name').default(''),
+    // Probed media facts for the uploaded video (SOURCE MEDIA panel).
+    videoWidth: integer('video_width'),
+    videoHeight: integer('video_height'),
+    videoFps: doublePrecision('video_fps'),
+    videoDurationSeconds: doublePrecision('video_duration_seconds'),
+    videoCodec: text('video_codec').default(''),
+    videoNormalized: boolean('video_normalized').default(false),
     // Camera sign-in (HTTP Basic/Digest protected RTSP servers). Never returned by the API.
     username: text('username').default(''),
     password: text('password').default(''),
@@ -466,6 +473,15 @@ export const cctvEvents = pgTable(
     sessionId: integer('session_id').references(() => parkingSessions.id, { onDelete: 'set null' }),
     // Bay/slot code captured when the plate matches a booking or session.
     bayRef: text('bay_ref').default(''),
+    // OCR review audit trail (006): original AI read is preserved on first fix.
+    originalPlateNumber: text('original_plate_number'),
+    ocrReviewStatus: text('ocr_review_status').default('unreviewed'),
+    plateCorrectedBy: integer('plate_corrected_by').references(() => profiles.id, {
+      onDelete: 'set null',
+    }),
+    plateCorrectedByName: text('plate_corrected_by_name').default(''),
+    plateCorrectedAt: timestamp('plate_corrected_at', { withTimezone: true }),
+    plateCorrectionNote: text('plate_correction_note').default(''),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [

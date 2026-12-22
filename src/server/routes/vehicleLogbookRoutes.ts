@@ -38,6 +38,10 @@ const PRE_WINDOW_LOOKBACK_MS = 48 * 60 * 60 * 1000;
 const OCR_FUZZY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const HIGH_CONFIDENCE = 0.9;
 const LOW_CONFIDENCE = 0.75;
+const NEEDS_REVIEW_CONFIDENCE = 0.8;
+const PLATE_MIN_LEN = 4;
+const PLATE_MAX_LEN = 12;
+const CORRECTION_NOTE_MAX = 140;
 const EVIDENCE_DIR = resolve(process.cwd(), 'uploads', 'anpr');
 const EVIDENCE_DIR_PREFIX = EVIDENCE_DIR.endsWith(sep) ? EVIDENCE_DIR : `${EVIDENCE_DIR}${sep}`;
 
@@ -158,8 +162,15 @@ interface EventSlice {
   zoneName: string;
   cropPath: string;
   hasLocalCrop: boolean;
+  plateText: string;
   reviewStatus: string;
   reviewNotes: string;
+  originalPlateNumber: string;
+  ocrReviewStatus: string;
+  plateCorrectedBy: number | null;
+  plateCorrectedByName: string;
+  plateCorrectedAt: string | null;
+  plateCorrectionNote: string;
   matchStatus: string;
   bayRef: string;
   matchedBookingRef: string;
@@ -185,6 +196,7 @@ interface LogbookFilters {
   q: string;
   status: string;
   confidence: string;
+  review: string;
   locationId: number | null;
   fromIso: string | null;
   toIso: string | null;
@@ -207,6 +219,7 @@ function parseFilters(source: Record<string, unknown>): LogbookFilters {
     q: String(source.q ?? '').trim(),
     status: String(source.status ?? 'all').trim().toLowerCase(),
     confidence: String(source.confidence ?? 'all').trim().toLowerCase(),
+    review: String(source.review ?? '').trim().toLowerCase(),
     locationId: parseId(source.locationId),
     fromIso: fromRaw && !Number.isNaN(fromRaw.getTime()) ? fromRaw.toISOString() : null,
     toIso: toRaw && !Number.isNaN(toRaw.getTime()) ? toRaw.toISOString() : null,
@@ -252,12 +265,77 @@ interface RawEventItem extends EventSlice {
   locationId: number;
   locationName: string;
   locationCode: string;
+  orphanExit?: boolean;
+}
+
+interface OpenInsideEntry {
+  locationId: number;
+  plate: string;
+  entryTime: string;
 }
 
 interface LoadedLogbook {
   visits: RawVisit[];
   rawEvents: RawEventItem[];
-  summary: { totalVisits: number; inside: number; exited: number; avgStaySeconds: number | null; cropsSaved: number };
+  openInside: OpenInsideEntry[];
+  summary: {
+    totalVisits: number;
+    inside: number;
+    exited: number;
+    avgStaySeconds: number | null;
+    cropsSaved: number;
+    needsReviewCount: number;
+  };
+}
+
+function isLowConfidenceUnreviewed(slice: EventSlice | null | undefined): boolean {
+  if (!slice) return false;
+  const status = slice.ocrReviewStatus || 'unreviewed';
+  return slice.confidence < NEEDS_REVIEW_CONFIDENCE && status === 'unreviewed';
+}
+
+function formatStayDuration(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  const two = (value: number) => String(value).padStart(2, '0');
+  return hours > 0 ? `${hours}h ${two(minutes)}m ${two(secs)}s` : `${two(minutes)}m ${two(secs)}s`;
+}
+
+interface RepairedVisitInfo {
+  paired: boolean;
+  newlyPaired?: boolean;
+  status: VisitStatus;
+  matchedSide: 'entry' | 'exit';
+  pairedWith: 'entry' | 'exit' | null;
+  entryTime: string | null;
+  exitTime: string | null;
+  stayDuration: string | null;
+  stayDurationSeconds: number | null;
+}
+
+function findRepairedVisit(visits: RawVisit[], eventId: number): RepairedVisitInfo | null {
+  const visit = visits.find((item) => item.entry?.id === eventId || item.exit?.id === eventId);
+  if (!visit) return null;
+  const entry = visit.entry;
+  const exit = visit.exit;
+  const paired = Boolean(entry && exit);
+  const staySeconds =
+    entry && exit
+      ? Math.max(0, Math.floor((exit.time.getTime() - entry.time.getTime()) / 1000))
+      : null;
+  const matchedSide: 'entry' | 'exit' = visit.entry?.id === eventId ? 'entry' : 'exit';
+  return {
+    paired,
+    status: visit.status,
+    matchedSide,
+    pairedWith: !paired ? null : matchedSide === 'entry' ? 'exit' : 'entry',
+    entryTime: entry ? entry.time.toISOString() : null,
+    exitTime: exit ? exit.time.toISOString() : null,
+    stayDuration: staySeconds === null ? null : formatStayDuration(staySeconds),
+    stayDurationSeconds: staySeconds,
+  };
 }
 
 async function loadLogbook(
@@ -267,7 +345,12 @@ async function loadLogbook(
 ): Promise<LoadedLogbook | { denied: true }> {
   const scope = scopeLocationIds(req);
   if (scope !== null && scope.length === 0) {
-    return { visits: [], rawEvents: [], summary: { totalVisits: 0, inside: 0, exited: 0, avgStaySeconds: null, cropsSaved: 0 } };
+    return {
+      visits: [],
+      rawEvents: [],
+      openInside: [],
+      summary: { totalVisits: 0, inside: 0, exited: 0, avgStaySeconds: null, cropsSaved: 0, needsReviewCount: 0 },
+    };
   }
   if (filters.locationId && scope !== null && !scope.includes(filters.locationId)) {
     return { denied: true };
@@ -320,6 +403,12 @@ async function loadLogbook(
         plateImageRef: cctvEvents.plateImageRef,
         reviewStatus: cctvEvents.reviewStatus,
         reviewNotes: cctvEvents.reviewNotes,
+        originalPlateNumber: cctvEvents.originalPlateNumber,
+        ocrReviewStatus: cctvEvents.ocrReviewStatus,
+        plateCorrectedBy: cctvEvents.plateCorrectedBy,
+        plateCorrectedByName: cctvEvents.plateCorrectedByName,
+        plateCorrectedAt: cctvEvents.plateCorrectedAt,
+        plateCorrectionNote: cctvEvents.plateCorrectionNote,
         matchStatus: cctvEvents.matchStatus,
         bayRef: cctvEvents.bayRef,
         matchedBookingRef: cctvEvents.matchedBookingRef,
@@ -349,8 +438,17 @@ async function loadLogbook(
     zoneName: row.zoneName ?? '',
     cropPath: String(row.cropImagePath ?? '').trim(),
     hasLocalCrop: hasLocalPlateFile(row.plateImageRef),
+    plateText: normalizePlate(row.plateText),
     reviewStatus: String(row.reviewStatus ?? 'pending'),
     reviewNotes: String(row.reviewNotes ?? ''),
+    originalPlateNumber: String(row.originalPlateNumber ?? ''),
+    ocrReviewStatus: String(row.ocrReviewStatus ?? 'unreviewed'),
+    plateCorrectedBy: row.plateCorrectedBy ?? null,
+    plateCorrectedByName: String(row.plateCorrectedByName ?? ''),
+    plateCorrectedAt: row.plateCorrectedAt
+      ? new Date(row.plateCorrectedAt).toISOString()
+      : null,
+    plateCorrectionNote: String(row.plateCorrectionNote ?? ''),
     matchStatus: String(row.matchStatus ?? ''),
     bayRef: String(row.bayRef ?? ''),
     matchedBookingRef: String(row.matchedBookingRef ?? ''),
@@ -453,6 +551,21 @@ async function loadLogbook(
     ? allVisits.filter((visit) => !absorbedOrphans.has(visit))
     : allVisits;
 
+  const orphanExitIds = new Set<number>();
+  for (const visit of visits) {
+    if (visit.status === 'orphan_exit' && visit.exit) orphanExitIds.add(visit.exit.id);
+  }
+  for (const event of rawEvents) {
+    event.orphanExit = orphanExitIds.has(event.id);
+  }
+  const openInside: OpenInsideEntry[] = visits
+    .filter((visit) => visit.status === 'inside' && visit.entry)
+    .map((visit) => ({
+      locationId: visit.locationId,
+      plate: visit.plate,
+      entryTime: (visit.entry as EventSlice).time.toISOString(),
+    }));
+
   // Apply date window, search query, and confidence filters AFTER pairing.
   const fromMs = from ? from.getTime() : null;
   const toMs = to ? to.getTime() : null;
@@ -495,6 +608,9 @@ async function loadLogbook(
     }
     if (filters.confidence === 'high') return events.every((item) => item.confidence >= HIGH_CONFIDENCE);
     if (filters.confidence === 'low') return events.some((item) => item.confidence < LOW_CONFIDENCE);
+    if (filters.review === 'needs') {
+      return visit.status === 'orphan_exit' || events.some((item) => isLowConfidenceUnreviewed(item));
+    }
     return true;
   };
 
@@ -527,8 +643,18 @@ async function loadLogbook(
     }
     if (filters.confidence === 'high' && event.confidence < HIGH_CONFIDENCE) return false;
     if (filters.confidence === 'low' && event.confidence >= LOW_CONFIDENCE) return false;
+    if (filters.review === 'needs') {
+      if (!event.orphanExit && !isLowConfidenceUnreviewed(event)) return false;
+    }
     return true;
   });
+
+  const needsReviewIds = new Set<number>();
+  for (const visit of scopedVisits) {
+    if (visit.status === 'orphan_exit' && visit.exit) needsReviewIds.add(visit.exit.id);
+    if (isLowConfidenceUnreviewed(visit.entry) && visit.entry) needsReviewIds.add(visit.entry.id);
+    if (isLowConfidenceUnreviewed(visit.exit) && visit.exit) needsReviewIds.add(visit.exit.id);
+  }
 
   const cropsSaved =
     view === 'raw'
@@ -542,12 +668,14 @@ async function loadLogbook(
   return {
     visits: scopedVisits,
     rawEvents: filteredRaw,
+    openInside,
     summary: {
       totalVisits,
       inside,
       exited,
       avgStaySeconds,
       cropsSaved,
+      needsReviewCount: needsReviewIds.size,
     },
   };
 }
@@ -587,8 +715,15 @@ function serializeSlice(slice: EventSlice, cropUrl: string | null) {
     cropPath: slice.cropPath,
     cropUrl,
     hasLocalCrop: slice.hasLocalCrop,
+    plateText: slice.plateText,
     reviewStatus: slice.reviewStatus,
     reviewNotes: slice.reviewNotes,
+    originalPlateNumber: slice.originalPlateNumber || null,
+    ocrReviewStatus: slice.ocrReviewStatus || 'unreviewed',
+    plateCorrectedBy: slice.plateCorrectedBy,
+    plateCorrectedByName: slice.plateCorrectedByName,
+    plateCorrectedAt: slice.plateCorrectedAt,
+    plateCorrectionNote: slice.plateCorrectionNote,
     matchStatus: slice.matchStatus,
     bayRef: slice.bayRef,
     matchedBookingRef: slice.matchedBookingRef,
@@ -629,6 +764,7 @@ vehicleLogbookRouter.get('/', async (req: AuthRequest, res) => {
             ...serializeSlice(row, cropUrl),
             plate: row.plate,
             eventType: row.eventType,
+            orphanExit: Boolean(row.orphanExit),
             locationId: row.locationId,
             locationName: row.locationName,
             locationCode: row.locationCode,
@@ -640,6 +776,7 @@ vehicleLogbookRouter.get('/', async (req: AuthRequest, res) => {
         view,
         visits: [],
         events,
+        openInside: loaded.openInside,
         summary: loaded.summary,
         page,
         pageSize,
@@ -685,6 +822,7 @@ vehicleLogbookRouter.get('/', async (req: AuthRequest, res) => {
       view,
       visits,
       events: [],
+      openInside: loaded.openInside,
       summary: loaded.summary,
       page,
       pageSize,
@@ -1026,6 +1164,174 @@ vehicleLogbookRouter.delete('/events/:id', async (req: AuthRequest, res) => {
     return res.status(403).json({ error: 'Only administrators can delete vehicle logs.' });
   }
   return deleteScopedLogbookEvents(req, res, [req.params.id]);
+});
+
+/**
+ * PATCH /api/vehicle-logbook/events/:id/plate — Human-in-the-loop OCR plate fix.
+ *
+ * Modes:
+ *  - `correct`: normalizes and stores a corrected plate. On the first edit the
+ *    raw AI plate is preserved in `original_plate_number` (never overwritten).
+ *  - `verify`: marks a low-confidence scan as verified without changing the plate.
+ *
+ * The AI confidence score is never modified. `super_admin`, scoped `admin` and
+ * scoped `parking_manager` may edit only within their authorized facilities.
+ */
+vehicleLogbookRouter.patch('/events/:id/plate', async (req: AuthRequest, res) => {
+  const eventId = parseId(req.params.id);
+  if (!eventId) return res.status(400).json({ error: 'Invalid event ID.' });
+
+  const role = req.effectiveRole ?? req.profile?.role;
+  if (role !== 'super_admin' && role !== 'admin' && role !== 'parking_manager') {
+    return res.status(403).json({ error: 'You do not have permission to review OCR plates.' });
+  }
+
+  const mode = String(req.body?.mode ?? 'correct').trim().toLowerCase();
+  if (mode !== 'correct' && mode !== 'verify') {
+    return res.status(400).json({ error: "Mode must be 'correct' or 'verify'." });
+  }
+  const note = String(req.body?.note ?? '').trim().slice(0, CORRECTION_NOTE_MAX);
+  let nextPlate = '';
+  if (mode === 'correct') {
+    nextPlate = normalizePlate(req.body?.plateNumber);
+    if (nextPlate.length < PLATE_MIN_LEN || nextPlate.length > PLATE_MAX_LEN) {
+      return res.status(400).json({
+        error: `Plate must contain ${PLATE_MIN_LEN} to ${PLATE_MAX_LEN} letters or digits.`,
+      });
+    }
+  }
+
+  try {
+    const existingRows = await db
+      .select({
+        id: cctvEvents.id,
+        locationId: cctvEvents.locationId,
+        plateText: cctvEvents.plateText,
+        confidence: cctvEvents.confidence,
+        originalPlateNumber: cctvEvents.originalPlateNumber,
+        ocrReviewStatus: cctvEvents.ocrReviewStatus,
+      })
+      .from(cctvEvents)
+      .where(eq(cctvEvents.id, eventId))
+      .limit(1);
+    const existing = existingRows[0];
+    if (!existing) return res.status(404).json({ error: 'Event not found.' });
+
+    const scope = scopeLocationIds(req);
+    if (scope !== null && !scope.includes(existing.locationId)) {
+      return res.status(403).json({ error: 'Access denied for unassigned parking facility.' });
+    }
+
+    const scopedFilters: LogbookFilters = parseFilters({ locationId: String(existing.locationId) });
+    const beforeLoaded = await loadLogbook(req, scopedFilters, 'paired');
+    const beforeVisit = 'denied' in beforeLoaded ? null : findRepairedVisit(beforeLoaded.visits, eventId);
+
+    const actor = req.profile;
+    const updated = await db.transaction(async (tx) => {
+      const currentRows = await tx
+        .select({
+          id: cctvEvents.id,
+          plateText: cctvEvents.plateText,
+          originalPlateNumber: cctvEvents.originalPlateNumber,
+        })
+        .from(cctvEvents)
+        .where(eq(cctvEvents.id, eventId))
+        .limit(1);
+      const current = currentRows[0];
+      if (!current) return null;
+
+      const currentPlate = normalizePlate(current.plateText);
+      const nextValues: Record<string, unknown> = {
+        ocrReviewStatus: mode === 'correct' ? 'corrected' : 'verified',
+        plateCorrectedBy: actor?.id ?? null,
+        plateCorrectedByName: actor?.fullName || actor?.email || '',
+        plateCorrectedAt: new Date(),
+        plateCorrectionNote: note,
+      };
+      if (mode === 'correct') {
+        nextValues.plateText = nextPlate;
+        if (!current.originalPlateNumber && nextPlate !== currentPlate) {
+          nextValues.originalPlateNumber = String(current.plateText ?? '');
+        }
+      }
+      const rows = await tx
+        .update(cctvEvents)
+        .set(nextValues)
+        .where(eq(cctvEvents.id, eventId))
+        .returning();
+      return rows[0] ?? null;
+    });
+
+    if (!updated) return res.status(404).json({ error: 'Event not found.' });
+
+    const afterLoaded = await loadLogbook(req, scopedFilters, 'paired');
+    const afterVisit = 'denied' in afterLoaded ? null : findRepairedVisit(afterLoaded.visits, eventId);
+    const pairedNow = Boolean(afterVisit?.paired);
+    const pairedBefore = Boolean(beforeVisit?.paired);
+    const repairedVisit: RepairedVisitInfo = afterVisit
+      ? { ...afterVisit, newlyPaired: pairedNow && !pairedBefore }
+      : {
+          paired: false,
+          newlyPaired: false,
+          status: 'orphan_exit',
+          matchedSide: 'exit',
+          pairedWith: null,
+          entryTime: null,
+          exitTime: null,
+          stayDuration: null,
+          stayDurationSeconds: null,
+        };
+    const needsReviewCount = 'denied' in afterLoaded ? 0 : afterLoaded.summary.needsReviewCount;
+    const updatedPlate = normalizePlate(updated.plateText);
+
+    await writeAuditLog({
+      actorProfileId: actor?.id ?? null,
+      actorEmail: actor?.email ?? '',
+      actorRole: req.effectiveRole ?? 'parking_manager',
+      action: mode === 'correct' ? 'logbook_plate_corrected' : 'logbook_plate_verified',
+      entityType: 'cctv_event',
+      entityId: String(eventId),
+      metadata: {
+        locationId: existing.locationId,
+        previousPlate: normalizePlate(existing.plateText),
+        newPlate: mode === 'correct' ? nextPlate : normalizePlate(existing.plateText),
+        originalPlateNumber: updated.originalPlateNumber ?? '',
+        ocrReviewStatus: updated.ocrReviewStatus ?? '',
+        note,
+        confidence: confidenceValue(updated.confidence),
+        newlyPaired: repairedVisit.newlyPaired,
+        paired: repairedVisit.paired,
+      },
+    });
+
+    return res.json({
+      ok: true,
+      event: {
+        id: updated.id,
+        plate: updatedPlate,
+        plateText: updatedPlate,
+        confidence: confidenceValue(updated.confidence),
+        reviewStatus: updated.reviewStatus,
+        reviewNotes: updated.reviewNotes ?? '',
+        originalPlateNumber: updated.originalPlateNumber ?? null,
+        ocrReviewStatus: updated.ocrReviewStatus ?? 'unreviewed',
+        plateCorrectedBy: updated.plateCorrectedBy ?? null,
+        plateCorrectedByName: updated.plateCorrectedByName ?? '',
+        plateCorrectedAt: updated.plateCorrectedAt
+          ? new Date(updated.plateCorrectedAt).toISOString()
+          : null,
+        plateCorrectionNote: updated.plateCorrectionNote ?? '',
+      },
+      repairedVisit,
+      needsReviewCount,
+    });
+  } catch (error) {
+    console.error(
+      '[Vehicle Logbook API] Plate review failed:',
+      error instanceof Error ? error.message : 'unknown'
+    );
+    return res.status(500).json({ error: 'Unable to update this OCR plate read.' });
+  }
 });
 
 /** PATCH /api/vehicle-logbook/events/:id/flag — report a wrong plate read. */

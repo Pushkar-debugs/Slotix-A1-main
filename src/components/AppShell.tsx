@@ -511,7 +511,7 @@ export function AppShell({
   // Snappy spring for the shared layoutId pill, plus a softer trail behind it.
   const activeSpring = reducedMotion
     ? { duration: 0 }
-    : { type: 'spring' as const, stiffness: 420, damping: 34, mass: 0.8 };
+    : { type: 'spring' as const, stiffness: 420, damping: 34, mass: 0.75 };
   const trailSpring = reducedMotion
     ? { duration: 0 }
     : { type: 'spring' as const, stiffness: 270, damping: 22, mass: 0.8 };
@@ -569,7 +569,7 @@ export function AppShell({
             <motion.span
               layoutId="sidebar-active-bar"
               transition={activeSpring}
-              className="pointer-events-none absolute inset-y-[7px] left-0 z-[1] w-[3px] rounded-r-full bg-[#e07a5f] shadow-[0_0_10px_rgba(224,122,95,0.7)]"
+              className="pointer-events-none absolute inset-y-[7px] left-0 z-[2] w-[3px] rounded-r-full bg-[linear-gradient(180deg,#e07a5f,#f28c6b)] shadow-[0_0_10px_rgba(224,122,95,0.7)]"
               aria-hidden="true"
             />
           </>

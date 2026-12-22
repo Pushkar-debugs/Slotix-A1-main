@@ -1,6 +1,9 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import { initCopperSpotlight } from './lib/copperSpotlight';
+
+initCopperSpotlight();
 
 // Tier 1 Google Maps Platform quota & auth failure listener (registered before React mount)
 (window as unknown as { gm_authFailure?: () => void }).gm_authFailure = () => {
